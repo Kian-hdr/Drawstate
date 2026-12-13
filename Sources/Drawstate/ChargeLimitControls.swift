@@ -38,10 +38,10 @@ struct ChargeLimitControls: View {
             Divider().padding(.top, 2)
 
             HStack {
-                Text("Limit only on Thunderbolt dock")
+                Text("Limit only on Thunderbolt Dock")
                     .accessibilityHidden(true)
                 Spacer()
-                Toggle("Limit only on Thunderbolt dock", isOn: Binding(
+                Toggle("Limit only on Thunderbolt Dock", isOn: Binding(
                     get: { settings.dockOnly },
                     set: { settings.setDockOnly($0, systemLimit: systemLimit, onPower: onPower) }
                 ))

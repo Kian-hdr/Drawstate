@@ -115,7 +115,7 @@ Most power banks expose power delivery but do not expose battery telemetry to ma
 
 ### Charge limits and editions
 
-Drawstate Direct displays and can optionally change the system charge limit through an experimental on-device control under **Settings > General > Allow charge-limit changes**. The slider supports 80% through 100% in 5% steps. Turn on **Limit only on Thunderbolt dock** to use that limit with a recognized dock and allow up to 100% on other chargers. Drawstate verifies writes through the local macOS Smart Charge service. Availability depends on macOS and hardware.
+Drawstate Direct displays and can optionally change the system charge limit through an experimental on-device control under **Settings > General > Allow charge-limit changes**. The slider supports 80% through 100% in 5% steps. Turn on **Limit only on Thunderbolt Dock** to use that limit with a recognized dock and allow up to 100% on other chargers. Drawstate verifies writes through the local macOS Smart Charge service. Availability depends on macOS and hardware.
 
 The Mac App Store edition is sandboxed and preserves Drawstate's read-only live wattage and power-flow telemetry, but contains no undocumented charge-limit writer, Swift bridge, or experimental control. Its compact Battery Settings card shows the current energy mode and provides **Open Battery Settings**. Its Settings view links to the Privacy Policy.
 
