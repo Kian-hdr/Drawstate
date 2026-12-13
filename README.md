@@ -16,14 +16,19 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.0.5/Drawstate-1.0.5.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
+<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.0.17/Drawstate-1.0.17.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.0.5/Drawstate-1.0.5.dmg">DMG · v1.0.5 · macOS 14 or later</a></p>
+<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.0.17/Drawstate-1.0.17.dmg">DMG · v1.0.17 · Apple Silicon and Intel · macOS 14 or later</a></p>
 
-<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.0.5">Release notes</a></p>
+<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.0.17">Release notes</a></p>
 
-<p align="center"><img src="AppStore/Screenshots/02-customize.png" width="720" alt="Drawstate settings for the battery icon, live wattage, and time remaining"></p>
+## Screenshots
+
+<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, connected port power readings, and the charge-limit slider"></p>
+<p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate’s standalone Settings window with Menu Bar, Details, General, and About tabs"></p>
+
+Overview uses sample telemetry.
 
 Drawstate is a native, open-source macOS menu-bar utility for live power and battery telemetry. It shows how much power your Mac is receiving or consuming, battery percentage, power flow, and estimated time until full or empty.
 
@@ -33,13 +38,15 @@ Created and primarily developed by **Kian Konrad** and released under the [MIT L
 
 - Live signed wattage in the menu bar
 - Battery percentage inside a level-aware battery icon
-- Time until full or empty with smoothed fallback estimates
+- Time until full or empty with an early estimate from the first usable reading and small hour/minute units in the menu bar
 - Adapter input, Mac load, and battery charge or supply flow
 - Battery health, voltage, current, cycles, and charger capability
 - Conditional telemetry for compatible USB HID/UPS power banks, including remaining charge, output, and estimates
 - Native Command-drag menu-bar positioning
 - Native adaptive app icon with Default, Dark, and Monochrome appearances
-- Integrated settings with individually configurable features
+- Separate Settings window with native Liquid Glass tabs on macOS 26 and later
+- Ports card with USB-C output and measured input from the active USB-C or MagSafe charger
+- Optional Thunderbolt dock-only charge limits in Drawstate Direct
 - Optional start at login through the standard macOS login-item service
 - No account, cloud service, administrator access, analytics, or network connection
 
@@ -54,13 +61,13 @@ Some measurements depend on what a particular Mac and charger expose. Missing re
 
 ## Install
 
-The downloadable edition is **Drawstate Direct**. It preserves every Drawstate feature, including the optional experimental charge-limit controls. A sandboxed **Mac App Store edition** is prepared separately and will be linked here only after it has passed App Review.
+The downloadable edition is **Drawstate Direct**. It preserves every Drawstate feature, including the optional experimental charge-limit controls. See the [edition comparison](docs/EDITIONS.md) for the separately packaged App Store build.
 
 ### Drawstate Direct from GitHub Releases
 
 Download the latest notarized `Drawstate-VERSION.dmg` from [GitHub Releases](https://github.com/Kian-hdr/Drawstate/releases), open it, and drag `Drawstate.app` to Applications.
 
-Public binaries are published only after Developer ID signing and Apple notarization. If the Releases page has no binary yet, build from source instead of downloading an unsigned copy from another source.
+Direct downloads are Developer ID signed and notarized. Each release includes SHA-256 checksums.
 
 ### Drawstate Direct with Homebrew
 
@@ -96,7 +103,7 @@ The local package script uses ad-hoc signing unless `DRAWSTATE_SIGNING_IDENTITY`
 
 ## Using Drawstate
 
-Launch Drawstate and click its battery item in the menu bar. The overview panel shows live system, adapter, and battery flow. Open **Settings** inside the panel to choose exactly which icon, percentage, wattage, runtime, cards, and details appear.
+Launch Drawstate and click its battery item in the menu bar. The overview panel shows live system, adapter, and battery flow. Click **Settings** in the menu-bar popover to open the standalone Settings window and choose which icons, metrics, and cards appear.
 
 Positive wattage means the Mac or battery is receiving adapter power. Negative wattage means the battery is supplying power. Readings are system telemetry estimates, not calibrated electrical-meter measurements.
 
@@ -108,7 +115,7 @@ Most power banks expose power delivery but do not expose battery telemetry to ma
 
 ### Charge limits and editions
 
-Drawstate Direct displays and can optionally change the system charge limit through an experimental on-device control under **Settings > Experimental**. It uses an undocumented macOS Smart Charge service, verifies every write, and may stop working after an OS update.
+Drawstate Direct displays and can optionally change the system charge limit through an experimental on-device control under **Settings > General > Allow charge-limit changes**. The slider supports 80% through 100% in 5% steps. Turn on **Limit only on Thunderbolt dock** to use that limit with a recognized dock and allow up to 100% on other chargers. Drawstate verifies writes through the local macOS Smart Charge service. Availability depends on macOS and hardware.
 
 The Mac App Store edition is sandboxed and preserves Drawstate's read-only live wattage and power-flow telemetry, but contains no undocumented charge-limit writer, Swift bridge, or experimental control. Its compact Battery Settings card shows the current energy mode and provides **Open Battery Settings**. Its Settings view links to the Privacy Policy.
 

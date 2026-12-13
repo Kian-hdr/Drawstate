@@ -5,7 +5,7 @@ Drawstate is a native SwiftUI and AppKit menu-bar app with no server component. 
 - `DrawstateMain.swift`: SwiftUI entry point and startup bootstrap
 - `DrawstateAppDelegate.swift`: native status item, popover coordination, and menu rendering
 - `DrawstatePanel.swift`: live telemetry dashboard and power-flow cards
-- `DrawstateSettings.swift`: integrated preferences, About, and acknowledgments
+- `DrawstateSettings.swift`: standalone native settings tabs, About, and acknowledgments
 - `DrawstateMenuIconFactory.swift`: percentage-inside battery icon rendering
 - `DrawstatePopoverLayout.swift`: screen-aware popover sizing
 - `DrawstateCredits.swift`: canonical in-app creator and acknowledgment wording

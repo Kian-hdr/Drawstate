@@ -2,6 +2,14 @@
 
 All notable changes will be documented here.
 
+## 1.0.17 - 2026-12-13
+
+- Open Settings in a separate window with native Liquid Glass tabs on macOS 26 and later.
+- Show an early battery runtime estimate from the first usable reading and use smaller hour and minute units in the menu bar.
+- Show connected ports in Drawstate Direct with separate incoming and outgoing readings, including MagSafe input.
+- Stabilize charge-limit selection and add the optional Thunderbolt dock-only rule.
+- Improve menu-bar power status and dashboard anchoring.
+
 ## 1.0.2 - 2026-09-23
 
 - Added an in-app Privacy Policy link to the Mac App Store edition.
@@ -15,7 +23,7 @@ All notable changes will be documented here.
 - Added the Store Battery Settings shortcut, Drawstate Direct information card, edition validation, App Review notes, and Store signing and upload documentation.
 - Kept Drawstate Direct as the unchanged GitHub Releases and Homebrew edition with its experimental charge-limit controls.
 - Removed the duplicate primary-developer row from About so the creator credit appears once.
-- Added in-app and repository acknowledgments crediting Leon Fischer-Appelt for the original idea while retaining Kian Konrad Tajbakhsh as creator and primary developer.
+- Added in-app and repository acknowledgments crediting Leon Fischer-Appelt for the original idea while retaining Kian Konrad as creator and primary developer.
 - Refactored the app entry point, status-item lifecycle, dashboard, settings, icon rendering, layout, notifications, and credits into focused source files.
 - Added secure local notarization through a `notarytool` Keychain profile and isolated release staging to prevent File Provider metadata from invalidating signatures.
 - Prepared Drawstate for public open-source development.

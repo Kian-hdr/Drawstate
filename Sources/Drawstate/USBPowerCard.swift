@@ -55,7 +55,7 @@ struct USBPowerCard: View {
                 id: "input-\(input.id.connector.rawValue)-\(input.id.number)",
                 label: input.id.label,
                 watts: input.watts,
-                direction: input.watts != nil || input.isSelected ? "In" : "Standby",
+                direction: input.watts != nil || input.isSelected ? "In" : "Connected",
                 details: electricalDetails(voltage: input.voltage, current: input.current)
             )
         }

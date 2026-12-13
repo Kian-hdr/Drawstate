@@ -10,7 +10,8 @@ Drawstate is maintained as two separately packaged editions from one source tree
 | Charger capability | Yes | Yes, when IOPowerSources reports it |
 | Detailed AppleSmartBattery and power-controller telemetry | Yes, hardware-dependent | Yes, read-only and hardware-dependent |
 | Current configured charge limit | Experimental system telemetry | Unavailable through a documented public API |
-| Charge-limit writing | Optional experimental control | Completely excluded at compile time |
+| Charge-limit writing and dock-only rules | Optional experimental control | Completely excluded at compile time |
+| USB-C and MagSafe port power | Optional read-only telemetry | Completely excluded at compile time |
 | Swift charge-limit bridge | Bundled | Not compiled or bundled |
 | Battery Settings shortcut | Yes | Yes |
 | Compatible USB HID/UPS power-bank telemetry | Yes | Yes, through public APIs and the USB sandbox entitlement |

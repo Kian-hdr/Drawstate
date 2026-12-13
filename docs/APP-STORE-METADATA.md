@@ -42,7 +42,7 @@ The Mac App Store edition is sandboxed and uses IOPowerSources plus read-only IO
 
 Drawstate works locally with no account, analytics, advertising, cloud service, or tracking.
 
-Created and developed by Kian Konrad Tajbakhsh. Inspired by an original idea from Leon Fischer-Appelt.
+Created and developed by Kian Konrad. Inspired by an original idea from Leon Fischer-Appelt.
 
 ## Keywords
 
