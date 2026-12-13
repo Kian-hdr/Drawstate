@@ -6,29 +6,28 @@ struct USBPowerCard: View {
     let snapshot: USBPowerSnapshot
 
     var body: some View {
+        let tiles = tiles
         VStack(alignment: .leading, spacing: 8) {
             HStack {
-                Label("To USB-C devices", systemImage: "cable.connector")
+                Label("Ports", systemImage: "cable.connector")
                     .font(.headline)
-                Spacer()
-                Text(PowerFormatting.watts(snapshot.totalWatts))
-                    .font(.headline.monospacedDigit())
+                Spacer(minLength: 4)
+                if let watts = snapshot.inputs.compactMap(\.watts).first {
+                    directionalWatts(watts, direction: "In")
+                }
+                if !snapshot.visibleOutputs.isEmpty, let watts = snapshot.totalWatts {
+                    directionalWatts(watts, direction: "Out")
+                }
             }
 
-            if snapshot.ports.isEmpty {
-                Text(snapshot.isAvailable ? "No output ports reported by macOS." : "Output measurement unavailable on this Mac.")
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-            } else if snapshot.ports.count > 4 {
-                ScrollView {
-                    portGrid
-                }
-                .frame(height: 116)
-                .transformAnchorPreference(key: USBPortCutouts.self, value: .bounds) { cutouts, viewport in
-                    cutouts.viewport = viewport
-                }
+            if tiles.count > 4 {
+                ScrollView { portGrid(tiles) }
+                    .frame(height: 116)
+                    .transformAnchorPreference(key: USBPortCutouts.self, value: .bounds) { cutouts, viewport in
+                        cutouts.viewport = viewport
+                    }
             } else {
-                portGrid
+                portGrid(tiles)
             }
         }
         .padding(12)
@@ -39,30 +38,71 @@ struct USBPowerCard: View {
             }
             .allowsHitTesting(false)
         }
-        .help("Mac-reported USB-C output. Port numbers come from firmware. Missing or stale readings appear as a dash.")
+        .help("Live macOS readings for connected USB-C and MagSafe ports. Output numbers use firmware labels. Input watts are shown when macOS identifies a single active adapter.")
     }
 
-    private var portGrid: some View {
-        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: min(snapshot.ports.count, 2))
+    private struct Tile: Identifiable {
+        let id: String
+        let label: String
+        let watts: Double?
+        let direction: String
+        var details: String? = nil
+    }
+
+    private var tiles: [Tile] {
+        let inputs = snapshot.inputs.map { input in
+            Tile(
+                id: "input-\(input.id.connector.rawValue)-\(input.id.number)",
+                label: input.id.label,
+                watts: input.watts,
+                direction: input.watts != nil || input.isSelected ? "In" : "Standby",
+                details: electricalDetails(voltage: input.voltage, current: input.current)
+            )
+        }
+        let outputs = snapshot.visibleOutputs.map { port in
+            Tile(id: "output-\(port.id)", label: "USB-C \(port.id)", watts: port.watts, direction: "Out",
+                 details: electricalDetails(voltage: port.voltage, current: port.current))
+        }
+        let unmeteredUSB = (0..<snapshot.connectedUSBWithoutPower).map { index in
+            Tile(id: "usb-connected-\(index)", label: "USB-C", watts: nil, direction: "Connected")
+        }
+        let idleMagSafe = snapshot.hasIdleMagSafe
+            ? [Tile(id: "magsafe-connected", label: "MagSafe", watts: nil, direction: "Connected")]
+            : []
+        return inputs + outputs + unmeteredUSB + idleMagSafe
+    }
+
+    private func directionalWatts(_ watts: Double, direction: String) -> some View {
+        Text("\(direction) \(PowerFormatting.watts(watts))")
+            .font(.caption.weight(.semibold).monospacedDigit())
+    }
+
+    private func portGrid(_ tiles: [Tile]) -> some View {
+        let columns = Array(repeating: GridItem(.flexible(), spacing: 8), count: tiles.count > 1 ? 2 : 1)
         return LazyVGrid(columns: columns, spacing: 8) {
-            ForEach(snapshot.ports) { port in
-                portCard(port)
+            ForEach(tiles) { tile in
+                portCard(tile)
             }
         }
     }
 
-    private func portCard(_ port: USBPortPower) -> some View {
+    private func portCard(_ tile: Tile) -> some View {
         VStack(alignment: .leading, spacing: 4) {
             HStack {
-                Text("Port \(port.id)")
+                Text(tile.label)
                     .font(.caption.weight(.medium))
                 Spacer(minLength: 4)
-                Text(port.isStale ? "—" : PowerFormatting.watts(port.watts))
-                    .font(.subheadline.weight(.semibold).monospacedDigit())
+                if let watts = tile.watts {
+                    directionalWatts(watts, direction: tile.direction)
+                } else {
+                    Text(tile.direction).font(.caption2).foregroundStyle(.secondary)
+                }
             }
-            Text(port.isStale ? "Last \(PowerFormatting.watts(port.watts)) · stale" : electricalDetails(port))
-                .font(.caption2.monospacedDigit())
-                .foregroundStyle(.secondary)
+            if let details = tile.details {
+                Text(details)
+                    .font(.caption2.monospacedDigit())
+                    .foregroundStyle(.secondary)
+            }
         }
         .padding(8)
         .anchorPreference(key: USBPortCutouts.self, value: .bounds) { bounds in
@@ -82,10 +122,10 @@ struct USBPowerCard: View {
         return fill
     }
 
-    private func electricalDetails(_ port: USBPortPower) -> String {
-        let voltage = port.voltage.map { String(format: "%.2f V", $0) } ?? "— V"
-        let current = port.current.map { String(format: "%.2f A", $0) } ?? "— A"
-        return "\(voltage) · \(current)"
+    private func electricalDetails(voltage: Double?, current: Double?) -> String? {
+        let values = [voltage.map { String(format: "%.2f V", $0) }, current.map { String(format: "%.2f A", $0) }]
+            .compactMap { $0 }
+        return values.isEmpty ? nil : values.joined(separator: " · ")
     }
 }
 private struct USBPortCutouts: PreferenceKey {

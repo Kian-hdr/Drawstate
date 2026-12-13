@@ -7,7 +7,7 @@
 	<key>CFBundleExecutable</key>
 	<string>Drawstate</string>
 	<key>CFBundleGetInfoString</key>
-	<string>Drawstate 1.0.16, created by Kian Konrad. Open source under the MIT License.</string>
+	<string>Drawstate 1.0.17, created by Kian Konrad. Open source under the MIT License.</string>
 	<key>CFBundleIconFile</key>
 	<string>Drawstate</string>
 	<key>CFBundleIconName</key>
@@ -21,9 +21,9 @@
 	<key>CFBundlePackageType</key>
 	<string>APPL</string>
 	<key>CFBundleShortVersionString</key>
-	<string>1.0.16</string>
+	<string>1.0.17</string>
 	<key>CFBundleVersion</key>
-	<string>17</string>
+	<string>18</string>
 	<key>LSMinimumSystemVersion</key>
 	<string>14.0</string>
 	<key>LSUIElement</key>

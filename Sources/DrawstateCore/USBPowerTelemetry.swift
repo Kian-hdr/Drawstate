@@ -19,6 +19,36 @@ public struct USBPowerSnapshot: Equatable, Sendable {
 
     public init() {}
 
+#if !APP_STORE
+    public var inputs: [PortInputPower] = []
+    public var connectedPorts: Set<PowerPortIdentity>?
+
+    public var visibleOutputs: [USBPortPower] {
+        let measured = ports.filter { !$0.isStale && ($0.watts ?? 0) >= 0.05 }
+        guard let connectedPorts else { return measured }
+        let inputIDs = Set(inputs.map(\.id))
+        let otherUSBPorts = connectedPorts.filter { $0.connector == .usbC && !inputIDs.contains($0) }
+        // Firmware output indices are a different namespace from connector numbers.
+        // If the registry still lists more outputs than attached sinks, wait for it to settle.
+        return measured.count <= otherUSBPorts.count ? measured : []
+    }
+
+    public var connectedUSBWithoutPower: Int {
+        guard let connectedPorts else { return 0 }
+        let inputIDs = Set(inputs.map(\.id))
+        let otherUSBPorts = connectedPorts.filter { $0.connector == .usbC && !inputIDs.contains($0) }
+        return max(0, otherUSBPorts.count - visibleOutputs.count)
+    }
+
+    public var hasIdleMagSafe: Bool {
+        connectedPorts?.contains { $0.connector == .magSafe } == true && !inputs.contains { $0.id.connector == .magSafe }
+    }
+
+    public var hasVisiblePorts: Bool {
+        !inputs.isEmpty || !visibleOutputs.isEmpty || connectedUSBWithoutPower > 0 || hasIdleMagSafe
+    }
+#endif
+
     /// A partial or stale set must not masquerade as a complete live total.
     public var totalWatts: Double? {
         guard isAvailable, !hasInvalidEntries, !ports.isEmpty,

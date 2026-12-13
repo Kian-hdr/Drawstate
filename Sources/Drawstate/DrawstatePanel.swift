@@ -56,7 +56,7 @@ struct DrawstatePanel: View {
             }
 
 #if !APP_STORE
-            if showUSBPowerCard {
+            if showUSBPowerCard && monitor.sample.usbPower.hasVisiblePorts {
                 USBPowerCard(snapshot: monitor.sample.usbPower)
             }
 #endif

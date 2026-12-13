@@ -176,6 +176,15 @@ public struct PowerTelemetryReader {
             sample.systemLoadWatts = abs(batteryFlow)
         }
 
+#if !APP_STORE
+        let portConnections = PowerPortConnections.read()
+        sample.usbPower.connectedPorts = portConnections.connected
+        sample.usbPower.inputs = portConnections.inputPower(
+            external: sample.externalConnected,
+            telemetry: properties["PowerTelemetryData"] as? [String: Any] ?? [:]
+        )
+#endif
+
         sample.adapterRatedWatts = adapterWatts(in: properties) ?? sample.adapterRatedWatts
     }
 

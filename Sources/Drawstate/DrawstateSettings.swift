@@ -95,7 +95,7 @@ struct DrawstateSettings: View {
                 Toggle("Energy mode and charge limit", isOn: $showBatterySettingsCard)
 #endif
 #if !APP_STORE
-                Toggle("USB-C device power (experimental)", isOn: $showUSBPowerCard)
+                Toggle("Port power (experimental)", isOn: $showUSBPowerCard)
 #endif
                 Toggle("Power-flow diagram", isOn: $showFlowDiagram)
                 Toggle("Mac draw", isOn: $showMacDrawCard)
