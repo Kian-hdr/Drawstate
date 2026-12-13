@@ -13,10 +13,10 @@ struct USBPowerCard: View {
                     .font(.headline)
                 Spacer(minLength: 4)
                 if let watts = snapshot.inputs.compactMap(\.watts).first {
-                    directionalWatts(watts, direction: "In")
+                    directionalWatts(watts, direction: .input)
                 }
                 if !snapshot.visibleOutputs.isEmpty, let watts = snapshot.totalWatts {
-                    directionalWatts(watts, direction: "Out")
+                    directionalWatts(watts, direction: .output)
                 }
             }
 
@@ -45,7 +45,8 @@ struct USBPowerCard: View {
         let id: String
         let label: String
         let watts: Double?
-        let direction: String
+        let direction: Direction?
+        var status: String? = nil
         var details: String? = nil
     }
 
@@ -55,26 +56,33 @@ struct USBPowerCard: View {
                 id: "input-\(input.id.connector.rawValue)-\(input.id.number)",
                 label: input.id.label,
                 watts: input.watts,
-                direction: input.watts != nil || input.isSelected ? "In" : "Connected",
+                direction: .input,
+                status: "Connected",
                 details: electricalDetails(voltage: input.voltage, current: input.current)
             )
         }
         let outputs = snapshot.visibleOutputs.map { port in
-            Tile(id: "output-\(port.id)", label: "USB-C \(port.id)", watts: port.watts, direction: "Out",
+            Tile(id: "output-\(port.id)", label: "USB-C \(port.id)", watts: port.watts, direction: .output,
                  details: electricalDetails(voltage: port.voltage, current: port.current))
         }
         let unmeteredUSB = (0..<snapshot.connectedUSBWithoutPower).map { index in
-            Tile(id: "usb-connected-\(index)", label: "USB-C", watts: nil, direction: "Connected")
+            Tile(id: "usb-connected-\(index)", label: "USB-C", watts: nil, direction: nil, status: "Connected")
         }
         let idleMagSafe = snapshot.hasIdleMagSafe
-            ? [Tile(id: "magsafe-connected", label: "MagSafe", watts: nil, direction: "Connected")]
+            ? [Tile(id: "magsafe-connected", label: "MagSafe", watts: nil, direction: nil, status: "Connected")]
             : []
         return inputs + outputs + unmeteredUSB + idleMagSafe
     }
 
-    private func directionalWatts(_ watts: Double, direction: String) -> some View {
-        Text("\(direction) \(PowerFormatting.watts(watts))")
+    private enum Direction {
+        case input, output
+    }
+
+    private func directionalWatts(_ watts: Double, direction: Direction) -> some View {
+        let input = direction == .input
+        return Text(PowerFormatting.directionalWatts(watts, receiving: input, compact: false))
             .font(.caption.weight(.semibold).monospacedDigit())
+            .accessibilityLabel(input ? "Power in, \(PowerFormatting.watts(watts))" : "Power out, \(PowerFormatting.watts(watts))")
     }
 
     private func portGrid(_ tiles: [Tile]) -> some View {
@@ -92,10 +100,10 @@ struct USBPowerCard: View {
                 Text(tile.label)
                     .font(.caption.weight(.medium))
                 Spacer(minLength: 4)
-                if let watts = tile.watts {
-                    directionalWatts(watts, direction: tile.direction)
-                } else {
-                    Text(tile.direction).font(.caption2).foregroundStyle(.secondary)
+                if let watts = tile.watts, let direction = tile.direction {
+                    directionalWatts(watts, direction: direction)
+                } else if let status = tile.status {
+                    Text(status).font(.caption2).foregroundStyle(.secondary)
                 }
             }
             if let details = tile.details {

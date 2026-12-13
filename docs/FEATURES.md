@@ -36,7 +36,7 @@ Users may opt in under **Settings > General > Allow charge-limit changes**. It s
 | Architecture | Universal app containing Apple Silicon and Intel slices |
 | Settings appearance | Native Liquid Glass tabs on macOS 26 and later |
 | Runtime | macOS estimate when available; a labeled early estimate when usable local power data arrives first |
-| Ports | USB-C outputs use firmware port numbers. The verified active USB-C or MagSafe input shows measured system draw. Missing measurements stay omitted and unchanged output readings expire after 90 seconds. |
+| Ports | USB-C outputs use firmware port numbers. The verified active USB-C or MagSafe input shows measured system draw. A plus sign means power enters the Mac and a minus sign means power leaves it. Missing measurements stay omitted and unchanged output readings expire after 90 seconds. |
 | Dock-only charging | Optional; applies the selected charge limit on a recognized Thunderbolt dock and allows up to 100% on other chargers |
 | Distribution | Developer ID signed and notarized macOS DMG and ZIP |
 | Data | Local telemetry, with no account, analytics, or cloud service |
