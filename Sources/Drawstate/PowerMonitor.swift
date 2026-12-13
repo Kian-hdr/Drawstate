@@ -12,6 +12,7 @@ final class PowerMonitor: ObservableObject {
     @Published private(set) var batterySettings = SystemBatterySettingsSnapshot()
     @Published private(set) var powerBanks: [PowerBankSample] = []
 
+    private var usbPowerFreshness = USBPowerFreshnessTracker()
     private let reader = PowerTelemetryReader()
     private let powerBankReader = PowerBankTelemetryReader()
     private var wattSmoother = RollingMedian(capacity: 5)
@@ -23,11 +24,23 @@ final class PowerMonitor: ObservableObject {
     private var timer: Timer?
     private var batterySettingsTimer: Timer?
     private var previousExternalState: Bool?
+    private var missingRuntimeSince: Date?
     private var previousPowerBankID: String?
     private var powerSourceRunLoopSource: CFRunLoopSource?
     private var batterySettingsRefreshInFlight = false
+#if !APP_STORE
+    let chargeLimits = ChargeLimitSettings()
+    private var chargeLimitRevision = 0
+#endif
 
     init() {
+#if !APP_STORE
+        chargeLimits.didVerifyLimit = { [weak self] limit in
+            guard let self else { return }
+            self.chargeLimitRevision += 1
+            self.batterySettings.chargeLimitPercent = limit
+        }
+#endif
         refresh()
         refreshBatterySettings()
         installPowerSourceNotifications()
@@ -36,7 +49,12 @@ final class PowerMonitor: ObservableObject {
         }
         timer?.tolerance = 0.12
         batterySettingsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
-            Task { @MainActor in self?.refreshBatterySettings() }
+            Task { @MainActor in
+                self?.refreshBatterySettings()
+#if !APP_STORE
+                if let self { self.chargeLimits.scanIfNeeded(onPower: self.sample.externalConnected) }
+#endif
+            }
         }
         batterySettingsTimer?.tolerance = 1
         NotificationCenter.default.addObserver(
@@ -73,7 +91,7 @@ final class PowerMonitor: ObservableObject {
         case .paused: time = "Paused"
         case .external where !sample.isCharging: time = "Connected"
         case .unavailable: time = "Unavailable"
-        default: time = PowerFormatting.runtime(runtime)
+        default: time = runtime.map { PowerFormatting.runtime($0) } ?? "—"
         }
         return "\(watts) · \(time)"
     }
@@ -102,12 +120,17 @@ final class PowerMonitor: ObservableObject {
         switch sample.state {
         case .full: return "Full"
         case .paused: return "Paused"
-        default: return PowerFormatting.runtime(runtime)
+        default: return runtime.map { PowerFormatting.runtime($0) } ?? "—"
         }
     }
 
-    var runtimeSource: String {
-        runtime?.source.rawValue ?? "Waiting for stable readings"
+    var runtimeSource: String? {
+        runtime?.source.rawValue
+    }
+
+    var showsRuntimeProgress: Bool {
+        guard let missingRuntimeSince else { return false }
+        return PowerFormatting.temporaryStatusIsVisible(since: missingRuntimeSince, now: sample.timestamp)
     }
 
     var primaryPowerBank: PowerBankSample? {
@@ -115,12 +138,21 @@ final class PowerMonitor: ObservableObject {
     }
 
     func refresh() {
-        let newSample = reader.read()
+        var newSample = reader.read()
+        newSample.usbPower = usbPowerFreshness.update(newSample.usbPower, now: newSample.timestamp)
         if let previousExternalState, previousExternalState != newSample.externalConnected {
             wattSmoother.reset()
             runtimeSmoother.reset()
             estimator.reset()
+#if !APP_STORE
+            chargeLimits.powerChanged()
+#endif
         }
+#if !APP_STORE
+        if previousExternalState != newSample.externalConnected {
+            chargeLimits.scanIfNeeded(onPower: newSample.externalConnected)
+        }
+#endif
         previousExternalState = newSample.externalConnected
 
         let menuPower: Double? = newSample.externalConnected
@@ -129,49 +161,71 @@ final class PowerMonitor: ObservableObject {
         let useSmoothing = UserDefaults.standard.object(forKey: "smoothReadings") as? Bool ?? true
         displayWatts = useSmoothing ? wattSmoother.add(menuPower) : menuPower
 
-        if let rawEstimate = estimator.estimate(for: newSample) {
-            let seconds = useSmoothing
-                ? (runtimeSmoother.add(rawEstimate.seconds) ?? rawEstimate.seconds)
-                : rawEstimate.seconds
-            runtime = RuntimeEstimate(seconds: seconds, source: rawEstimate.source)
-        } else {
-            runtime = nil
-        }
+        updateRuntime(for: newSample, smoothing: useSmoothing)
 
         updatePowerBanks(for: newSample, macRuntime: runtime, smoothing: useSmoothing)
         sample = newSample
     }
 
+    private func updateRuntime(for sample: PowerSample, smoothing: Bool) {
+        if let estimate = estimator.estimate(for: sample, allowEarlyEstimate: true),
+           sample.state == .battery || sample.state == .charging {
+            if runtime?.source != estimate.source { runtimeSmoother.reset() }
+            let seconds = smoothing ? (runtimeSmoother.add(estimate.seconds) ?? estimate.seconds) : estimate.seconds
+            runtime = RuntimeEstimate(seconds: seconds, source: estimate.source)
+            missingRuntimeSince = nil
+        } else {
+            runtime = nil
+            if sample.state == .battery || sample.state == .charging {
+                if self.sample.state != sample.state || missingRuntimeSince == nil {
+                    missingRuntimeSince = sample.timestamp
+                }
+            } else {
+                missingRuntimeSince = nil
+            }
+        }
+    }
+
     func refreshBatterySettings() {
         guard !batterySettingsRefreshInFlight else { return }
         batterySettingsRefreshInFlight = true
+#if !APP_STORE
+        let revision = chargeLimitRevision
+#endif
         Task { [weak self] in
             let snapshot = await Task.detached(priority: .utility) {
                 SystemBatterySettingsReader.read()
             }.value
             guard let self else { return }
-            self.batterySettings = snapshot
             self.batterySettingsRefreshInFlight = false
+#if !APP_STORE
+            guard revision == self.chargeLimitRevision else {
+                self.refreshBatterySettings()
+                return
+            }
+#endif
+            self.batterySettings = snapshot
         }
     }
 
-    func refreshBatterySettingsNow() async {
-        let snapshot = await Task.detached(priority: .userInitiated) {
-            SystemBatterySettingsReader.read()
-        }.value
-        batterySettings = snapshot
-        batterySettingsRefreshInFlight = false
-    }
-
     private func resetAndRefresh() {
+#if !APP_STORE
+        chargeLimits.powerChanged()
+#endif
+        refreshBatterySettings()
+        usbPowerFreshness.reset()
         wattSmoother.reset()
         runtimeSmoother.reset()
         powerBankWattSmoother.reset()
         powerBankRuntimeSmoother.reset()
         powerBankRuntimeEstimator.reset()
         previousPowerBankID = nil
+        missingRuntimeSince = nil
         estimator.reset()
         refresh()
+#if !APP_STORE
+        chargeLimits.scanIfNeeded(onPower: sample.externalConnected)
+#endif
     }
 
     private func updatePowerBanks(
@@ -239,7 +293,7 @@ final class PowerMonitor: ObservableObject {
     }
 }
 
-private enum SystemBatterySettingsReader {
+enum SystemBatterySettingsReader {
     static func read() -> SystemBatterySettingsSnapshot {
 #if APP_STORE
         return SystemBatterySettingsSnapshot(
@@ -255,6 +309,10 @@ private enum SystemBatterySettingsReader {
     }
 
 #if !APP_STORE
+    static func readChargeLimit() -> Int? {
+        SystemBatterySettingsParser.chargeLimit(in: runPMSet(arguments: ["-g", "battlimit"]))
+    }
+
     private static func runPMSet(arguments: [String]) -> String {
         let process = Process()
         let pipe = Pipe()

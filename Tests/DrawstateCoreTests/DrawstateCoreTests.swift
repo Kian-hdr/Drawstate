@@ -69,6 +69,43 @@ final class DrawstateCoreTests: XCTestCase {
         XCTAssertEqual(median.median!, 7.1, accuracy: 0.001)
     }
 
+    func testEarlyRuntimeUsesFirstUsableReadingAndDefersToMacOS() {
+        var estimator = RuntimeEstimator()
+        var sample = PowerSample()
+        sample.batteryFlowWatts = -12
+        sample.rawCurrentCapacityMAh = 3_000
+        sample.voltageVolts = 12
+
+        XCTAssertEqual(
+            estimator.estimate(for: sample, allowEarlyEstimate: true),
+            RuntimeEstimate(seconds: 10_800, source: .early)
+        )
+        sample.systemTimeToEmptyMinutes = 95
+        XCTAssertEqual(
+            estimator.estimate(for: sample, allowEarlyEstimate: true),
+            RuntimeEstimate(seconds: 5_700, source: .system)
+        )
+    }
+
+    func testEarlyRuntimeRejectsOppositeFlowAndCanUseInstantCurrent() {
+        var estimator = RuntimeEstimator()
+        var sample = PowerSample()
+        sample.batteryFlowWatts = 11
+        sample.currentAmps = 0.95
+        sample.rawCurrentCapacityMAh = 3_000
+        sample.rawMaxCapacityMAh = 6_000
+        sample.voltageVolts = 12
+
+        XCTAssertNil(estimator.estimate(for: sample, allowEarlyEstimate: true))
+        sample.currentAmps = -1
+        XCTAssertEqual(estimator.estimate(for: sample, allowEarlyEstimate: true)?.seconds, 10_800)
+        sample.externalConnected = true
+        sample.batteryFlowWatts = -12
+        XCTAssertNil(estimator.estimate(for: sample, allowEarlyEstimate: true))
+        sample.currentAmps = 1
+        XCTAssertEqual(estimator.estimate(for: sample, allowEarlyEstimate: true)?.seconds, 10_800)
+    }
+
     func testCalculatedBatteryRuntime() {
         var estimator = RuntimeEstimator(minimumSamples: 3, maximumSamples: 3, forcedEstimateSamples: 3)
         var sample = PowerSample()

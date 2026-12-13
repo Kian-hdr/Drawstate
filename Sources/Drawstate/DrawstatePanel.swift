@@ -5,7 +5,8 @@ import DrawstateCore
 struct DrawstatePanel: View {
     @ObservedObject var monitor: PowerMonitor
     @ObservedObject var layout: DrawstatePopoverLayout
-    @State private var showingSettings = false
+    let openSettings: () -> Void
+    @AppStorage("showUSBPowerCard") private var showUSBPowerCard = true
     @AppStorage("showPowerDirectionSign") private var showPowerDirectionSign = true
     @AppStorage("showFlowDiagram") private var showFlowDiagram = true
     @AppStorage("showMacDrawCard") private var showMacDrawCard = true
@@ -21,29 +22,6 @@ struct DrawstatePanel: View {
 #endif
 
     var body: some View {
-        Group {
-            if showingSettings {
-                DrawstateSettings(
-                    isEmbedded: true,
-                    embeddedWidth: layout.width,
-                    embeddedHeight: layout.settingsHeight
-                ) {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showingSettings = false
-                    }
-                }
-                .transition(.move(edge: .trailing).combined(with: .opacity))
-            } else {
-                dashboard
-                    .transition(.move(edge: .leading).combined(with: .opacity))
-            }
-        }
-        .onReceive(NotificationCenter.default.publisher(for: .drawstateShowSettings)) { _ in
-            showingSettings = true
-        }
-    }
-
-    private var dashboard: some View {
         VStack(alignment: .leading, spacing: 16) {
             header
             if showFlowDiagram {
@@ -64,12 +42,24 @@ struct DrawstatePanel: View {
                     MetricCard(title: batteryFlowTitle, value: PowerFormatting.watts(monitor.sample.batteryFlowWatts), icon: batteryFlowIcon)
                 }
                 if showRuntimeCard {
-                    MetricCard(title: monitor.primaryRuntimeLabel, value: monitor.primaryRuntimeValue, subtitle: monitor.runtimeSource, icon: "clock")
+                    MetricCard(
+                        title: monitor.primaryRuntimeLabel,
+                        value: monitor.primaryRuntimeValue,
+                        subtitle: monitor.runtimeSource,
+                        icon: "clock",
+                        showsProgress: monitor.showsRuntimeProgress
+                    )
                 }
                 if showBatteryCard {
                     MetricCard(title: "Battery", value: percentText, subtitle: healthText, icon: "battery.75percent")
                 }
             }
+
+#if !APP_STORE
+            if showUSBPowerCard {
+                USBPowerCard(snapshot: monitor.sample.usbPower)
+            }
+#endif
 
             if let powerBank = monitor.primaryPowerBank {
                 PowerBankCard(
@@ -90,20 +80,14 @@ struct DrawstatePanel: View {
             }
 
             if showElectricalDetails {
-                Divider()
                 details
             }
-            Divider()
 
             HStack {
-                Button {
-                    withAnimation(.easeInOut(duration: 0.16)) {
-                        showingSettings = true
-                    }
-                } label: {
+                Button(action: openSettings) {
                     Label("Settings", systemImage: "gearshape")
                 }
-                    .buttonStyle(.plain)
+                .buttonStyle(.plain)
                 Spacer()
                 Button("Quit Drawstate") { NSApplication.shared.terminate(nil) }
                     .buttonStyle(.plain)
@@ -295,10 +279,6 @@ private struct BatterySettingsCard: View {
 private struct BatterySettingsCard: View {
     @ObservedObject var monitor: PowerMonitor
     let allowsChargeControl: Bool
-    @State private var selectedLimit = 80.0
-    @State private var isApplyingLimit = false
-    @State private var controlError: String?
-    @State private var showingControlError = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 11) {
@@ -323,54 +303,24 @@ private struct BatterySettingsCard: View {
                     .fontWeight(.medium)
             }
 
-            HStack {
-                Text("Charge Limit")
-                    .foregroundStyle(.secondary)
-                Spacer()
-                Text(limitText)
-                    .fontWeight(.semibold)
-                    .monospacedDigit()
-            }
             if ChargeLimitController.isAvailable && allowsChargeControl {
-                Slider(
-                    value: $selectedLimit,
-                    in: 80...100,
-                    step: 5
-                ) { editing in
-                    if !editing { applySelectedLimit() }
-                }
-                .allowsHitTesting(!isApplyingLimit)
-                .accessibilityLabel("Charge limit")
-                .accessibilityValue("\(Int(selectedLimit)) percent")
-                HStack {
-                    ForEach(SystemBatterySettingsParser.allowedChargeLimits, id: \.self) { value in
-                        Text("\(value)%")
-                            .font(.system(size: 9, weight: value == Int(selectedLimit) ? .semibold : .regular))
-                            .foregroundStyle(value == Int(selectedLimit) ? .primary : .tertiary)
-                        if value != 100 { Spacer() }
-                    }
-                }
+                ChargeLimitControls(
+                    settings: monitor.chargeLimits,
+                    systemLimit: monitor.batterySettings.chargeLimitPercent,
+                    onPower: monitor.sample.externalConnected
+                )
             } else {
-                ChargeLimitScale(limit: monitor.batterySettings.chargeLimitPercent)
+                HStack {
+                    Text("Charge Limit").foregroundStyle(.secondary)
+                    Spacer()
+                    Text(monitor.batterySettings.chargeLimitPercent.map { "\($0)%" } ?? "Unavailable")
+                        .fontWeight(.semibold)
+                        .monospacedDigit()
+                }
             }
-
         }
         .padding(12)
         .background(.quaternary.opacity(0.45), in: RoundedRectangle(cornerRadius: 12))
-        .onAppear { synchronizeSelectedLimit() }
-        .onChange(of: monitor.batterySettings.chargeLimitPercent) { _, _ in
-            if !isApplyingLimit { synchronizeSelectedLimit() }
-        }
-        .alert("Charge Limit Was Not Changed", isPresented: $showingControlError) {
-            Button("Open Battery Settings") { openBatterySettings() }
-            Button("OK", role: .cancel) {}
-        } message: {
-            Text(controlError ?? "macOS rejected the change.")
-        }
-    }
-
-    private var limitText: String {
-        monitor.batterySettings.chargeLimitPercent.map { "\($0)%" } ?? "—"
     }
 
     private var energyModeIcon: String {
@@ -381,72 +331,8 @@ private struct BatterySettingsCard: View {
         }
     }
 
-    private func synchronizeSelectedLimit() {
-        if let limit = monitor.batterySettings.chargeLimitPercent {
-            selectedLimit = Double(limit)
-        }
-    }
-
-    private func applySelectedLimit() {
-        guard !isApplyingLimit else { return }
-        let requestedLimit = Int(selectedLimit.rounded())
-        isApplyingLimit = true
-        Task { @MainActor in
-            do {
-                try await ChargeLimitController.setLimit(requestedLimit)
-                await monitor.refreshBatterySettingsNow()
-            } catch {
-                selectedLimit = Double(monitor.batterySettings.chargeLimitPercent ?? 80)
-                controlError = error.localizedDescription
-                showingControlError = true
-            }
-            isApplyingLimit = false
-        }
-    }
-
-    private func openBatterySettings() {
-        guard let url = URL(
-            string: "x-apple.systempreferences:com.apple.Battery-Settings.extension"
-        ) else { return }
-        NSWorkspace.shared.open(url)
-    }
 }
 #endif
-
-private struct ChargeLimitScale: View {
-    let limit: Int?
-
-    var body: some View {
-        VStack(spacing: 4) {
-            GeometryReader { proxy in
-                let progress = CGFloat((limit ?? 80) - 80) / 20
-                ZStack(alignment: .leading) {
-                    Capsule().fill(.quaternary).frame(height: 5)
-                    Capsule().fill(.tint).frame(width: max(5, proxy.size.width * progress), height: 5)
-                    Circle()
-                        .fill(limit == nil ? Color.secondary : Color.accentColor)
-                        .overlay(Circle().stroke(.background, lineWidth: 2))
-                        .frame(width: 14, height: 14)
-                        .offset(x: max(0, min(proxy.size.width - 14, proxy.size.width * progress - 7)))
-                }
-                .frame(height: 14)
-            }
-            .frame(height: 14)
-
-            HStack {
-                ForEach([80, 85, 90, 95, 100], id: \.self) { value in
-                    Text("\(value)%")
-                        .font(.system(size: 9, weight: value == limit ? .semibold : .regular))
-                        .foregroundStyle(value == limit ? .primary : .tertiary)
-                    if value != 100 { Spacer() }
-                }
-            }
-        }
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel("Charge limit")
-        .accessibilityValue(limit.map { "\($0) percent" } ?? "Unavailable")
-    }
-}
 
 private struct PowerFlowView: View {
     let sample: PowerSample
@@ -485,6 +371,7 @@ private struct MetricCard: View {
     let value: String
     var subtitle: String? = nil
     let icon: String
+    var showsProgress = false
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -495,7 +382,15 @@ private struct MetricCard: View {
             }
             .font(.caption)
             .foregroundStyle(.secondary)
-            Text(value).font(.headline).monospacedDigit()
+            if showsProgress {
+                ProgressView()
+                    .progressViewStyle(.circular)
+                    .controlSize(.small)
+                    .frame(height: 17)
+                    .accessibilityLabel("Estimating battery runtime")
+            } else {
+                Text(value).font(.headline).monospacedDigit()
+            }
             if let subtitle {
                 Text(subtitle).font(.caption2).foregroundStyle(.tertiary).lineLimit(1)
             }

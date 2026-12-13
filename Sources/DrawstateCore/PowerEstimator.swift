@@ -56,46 +56,61 @@ public struct RuntimeEstimator {
     }
 
     public mutating func estimate(for sample: PowerSample) -> RuntimeEstimate? {
+        estimate(for: sample, allowEarlyEstimate: false)
+    }
+
+    public mutating func estimate(for sample: PowerSample, allowEarlyEstimate: Bool) -> RuntimeEstimate? {
         if previousExternalState != nil, previousExternalState != sample.externalConnected {
             batteryPowerSamples.removeAll(keepingCapacity: true)
         }
         previousExternalState = sample.externalConnected
 
-        if sample.externalConnected,
-           let minutes = sample.systemTimeToFullMinutes {
-            append(sample.batteryFlowWatts)
-            return RuntimeEstimate(seconds: minutes * 60, source: .system)
-        }
-        if !sample.externalConnected,
-           let minutes = sample.systemTimeToEmptyMinutes {
-            append(sample.batteryFlowWatts)
-            return RuntimeEstimate(seconds: minutes * 60, source: .system)
+        let power = directionalPower(in: sample)
+        append(power)
+        let systemMinutes = sample.externalConnected ? sample.systemTimeToFullMinutes : sample.systemTimeToEmptyMinutes
+        if let systemMinutes, systemMinutes.isFinite, systemMinutes >= 1 {
+            return RuntimeEstimate(seconds: systemMinutes * 60, source: .system)
         }
 
-        append(sample.batteryFlowWatts)
-        guard batteryPowerSamples.count >= minimumSamples,
-              let current = sample.rawCurrentCapacityMAh,
-              let maximum = sample.rawMaxCapacityMAh,
-              let voltage = sample.voltageVolts
+        guard power != nil,
+              let current = sample.rawCurrentCapacityMAh, current.isFinite, current >= 0,
+              let voltage = sample.voltageVolts, voltage.isFinite, voltage > 0
         else { return nil }
 
         let recentWindow = Array(batteryPowerSamples.suffix(forcedEstimateSamples))
-        let magnitudes = recentWindow.map(abs).filter { $0 >= 0.5 }
-        guard magnitudes.count >= minimumSamples else { return nil }
-
-        let usablePower = median(of: magnitudes)
-        guard usablePower >= 0.5 else { return nil }
-        let largestRelativeDeviation = magnitudes
+        let usablePower = median(of: recentWindow)
+        let largestRelativeDeviation = recentWindow
             .map { abs($0 - usablePower) / usablePower }
             .max() ?? 0
-        let stable = largestRelativeDeviation <= stabilityTolerance
-        guard stable || batteryPowerSamples.count >= forcedEstimateSamples else { return nil }
+        let confirmed = recentWindow.count >= minimumSamples
+            && (largestRelativeDeviation <= stabilityTolerance || recentWindow.count >= forcedEstimateSamples)
+        guard allowEarlyEstimate || confirmed else { return nil }
 
-        let capacityMAh = sample.externalConnected ? max(0, maximum - current) : max(0, current)
+        let capacityMAh: Double
+        if sample.externalConnected {
+            guard let maximum = sample.rawMaxCapacityMAh, maximum.isFinite, maximum > current else { return nil }
+            capacityMAh = maximum - current
+        } else {
+            capacityMAh = current
+        }
+
         let energyWh = capacityMAh * voltage / 1_000.0
         let seconds = energyWh / usablePower * 3_600
         guard seconds.isFinite, seconds >= 60, seconds < 60 * 60 * 24 * 30 else { return nil }
-        return RuntimeEstimate(seconds: seconds, source: .calculated)
+        let source: EstimateSource = confirmed ? .calculated : .early
+        return RuntimeEstimate(seconds: seconds, source: source)
+    }
+
+    private func directionalPower(in sample: PowerSample) -> Double? {
+        let direction = sample.externalConnected ? 1.0 : -1.0
+        if let watts = sample.batteryFlowWatts, watts.isFinite, watts * direction >= 0.5 {
+            return watts * direction
+        }
+        if let current = sample.currentAmps, let voltage = sample.voltageVolts, voltage > 0 {
+            let watts = current * voltage * direction
+            if watts.isFinite, watts >= 0.5 { return watts }
+        }
+        return nil
     }
 
     private mutating func append(_ power: Double?) {

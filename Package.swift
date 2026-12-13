@@ -23,7 +23,8 @@ let package = Package(
                 .linkedFramework("SwiftUI")
             ]
         ),
-        .testTarget(name: "DrawstateCoreTests", dependencies: ["DrawstateCore"])
+        .testTarget(name: "DrawstateCoreTests", dependencies: ["DrawstateCore"]),
+        .testTarget(name: "DrawstateUITests", dependencies: ["Drawstate"])
     ],
     swiftLanguageModes: [.v5]
 )

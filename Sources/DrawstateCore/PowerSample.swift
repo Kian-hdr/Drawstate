@@ -12,6 +12,7 @@ public enum PowerState: String, Sendable {
 public enum EstimateSource: String, Sendable {
     case system = "macOS estimate"
     case calculated = "Drawstate estimate"
+    case early = "Early estimate"
 }
 
 public struct RuntimeEstimate: Equatable, Sendable {
@@ -26,6 +27,7 @@ public struct RuntimeEstimate: Equatable, Sendable {
 
 public struct PowerSample: Sendable {
     public var timestamp = Date()
+    public var usbPower = USBPowerSnapshot()
     public var state: PowerState = .unavailable
     public var externalConnected = false
     public var isCharging = false

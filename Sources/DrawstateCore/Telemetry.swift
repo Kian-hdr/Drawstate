@@ -126,6 +126,10 @@ public struct PowerTelemetryReader {
               let properties = unmanagedProperties?.takeRetainedValue() as? [String: Any]
         else { return }
 
+#if !APP_STORE
+        sample.usbPower = USBPowerParser.parse(properties["PowerOutDetails"])
+#endif
+
         sample.externalConnected = bool(properties["ExternalConnected"]) ?? sample.externalConnected
         sample.isCharging = bool(properties["IsCharging"]) ?? sample.isCharging
         sample.fullyCharged = bool(properties["FullyCharged"]) ?? sample.fullyCharged

@@ -1,11 +1,6 @@
 import SwiftUI
 
 struct DrawstateSettings: View {
-    var isEmbedded = false
-    var embeddedWidth: CGFloat = 370
-    var embeddedHeight: CGFloat = 640
-    var onDone: (() -> Void)?
-
     @AppStorage("showMenuIcon") private var showMenuIcon = true
     @AppStorage("showMenuPercentage") private var showMenuPercentage = true
     @AppStorage("showMenuWattage") private var showMenuWattage = true
@@ -24,55 +19,40 @@ struct DrawstateSettings: View {
     @AppStorage("showRuntimeCard") private var showRuntimeCard = true
     @AppStorage("showBatteryCard") private var showBatteryCard = true
     @AppStorage("showElectricalDetails") private var showElectricalDetails = true
+    @AppStorage("showUSBPowerCard") private var showUSBPowerCard = true
     @AppStorage("showBatterySettingsCard") private var showBatterySettingsCard = true
 #if !APP_STORE
     @AppStorage("experimentalChargeLimitControl") private var experimentalChargeLimitControl = false
 #endif
 
+    private enum Pane {
+        case menuBar, details, general, about
+    }
+
+    @State private var pane = Pane.menuBar
     @State private var launchAtLogin = LaunchAtLoginManager.isEnabled
     @State private var startupError: String?
 
-    init(
-        isEmbedded: Bool = false,
-        embeddedWidth: CGFloat = 370,
-        embeddedHeight: CGFloat = 640,
-        onDone: (() -> Void)? = nil
-    ) {
-        self.isEmbedded = isEmbedded
-        self.embeddedWidth = embeddedWidth
-        self.embeddedHeight = embeddedHeight
-        self.onDone = onDone
-    }
-
     var body: some View {
-        if isEmbedded {
-            VStack(spacing: 0) {
-                ZStack {
-                    Text("Settings")
-                        .font(.headline)
-                    HStack {
-                        Button {
-                            onDone?()
-                        } label: {
-                            Label("Overview", systemImage: "chevron.left")
-                        }
-                        .buttonStyle(.plain)
-                        Spacer()
-                    }
-                }
-                .padding(.horizontal, 16)
-                .frame(height: 44)
-                Divider()
-                settingsForm
-            }
-            .frame(width: embeddedWidth, height: embeddedHeight)
-        } else {
-            settingsForm
-                .frame(width: 470, height: 620)
+        TabView(selection: $pane) {
+            menuBarSettings
+                .tabItem { Label("Menu Bar", systemImage: "menubar.rectangle") }
+                .tag(Pane.menuBar)
+            detailsSettings
+                .tabItem { Label("Details", systemImage: "rectangle.grid.2x2") }
+                .tag(Pane.details)
+            generalSettings
+                .tabItem { Label("General", systemImage: "gearshape") }
+                .tag(Pane.general)
+            aboutSettings
+                .tabItem { Label("About", systemImage: "info.circle") }
+                .tag(Pane.about)
         }
+        .padding(16)
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
     }
 
-    private var settingsForm: some View {
+    private var menuBarSettings: some View {
         Form {
             Section("Menu Bar") {
                 Toggle("Battery icon", isOn: $showMenuIcon)
@@ -102,12 +82,20 @@ struct DrawstateSettings: View {
                     .font(.caption)
                     .foregroundStyle(.secondary)
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    private var detailsSettings: some View {
+        Form {
             Section("Details Panel") {
 #if APP_STORE
                 Toggle("Energy mode and Battery Settings", isOn: $showBatterySettingsCard)
 #else
                 Toggle("Energy mode and charge limit", isOn: $showBatterySettingsCard)
+#endif
+#if !APP_STORE
+                Toggle("USB-C device power (experimental)", isOn: $showUSBPowerCard)
 #endif
                 Toggle("Power-flow diagram", isOn: $showFlowDiagram)
                 Toggle("Mac draw", isOn: $showMacDrawCard)
@@ -118,7 +106,12 @@ struct DrawstateSettings: View {
                 Toggle("Battery percentage and health", isOn: $showBatteryCard)
                 Toggle("Voltage, current, adapter and cycles", isOn: $showElectricalDetails)
             }
+        }
+        .formStyle(.grouped)
+    }
 
+    private var generalSettings: some View {
+        Form {
             Section("Startup & Privacy") {
                 Toggle("Start automatically at login", isOn: $launchAtLogin)
                     .onChange(of: launchAtLogin) { _, enabled in
@@ -152,7 +145,12 @@ struct DrawstateSettings: View {
                     .foregroundStyle(.secondary)
             }
 #endif
+        }
+        .formStyle(.grouped)
+    }
 
+    private var aboutSettings: some View {
+        Form {
             Section("About") {
                 LabeledContent("Edition", value: editionName)
                 LabeledContent("Creator", value: DrawstateCredits.creator)

@@ -54,6 +54,9 @@ public enum SystemBatterySettingsParser {
     }
 
     public static func chargeLimit(in output: String) -> Int? {
+        if output.trimmingCharacters(in: .whitespacesAndNewlines) == "No battery level limits set" {
+            return 100
+        }
         guard let value = firstCapture(
             pattern: #"chargeSocLimitSoc\s*=\s*(\d+)"#,
             in: output

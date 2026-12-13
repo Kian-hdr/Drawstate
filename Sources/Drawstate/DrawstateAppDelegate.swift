@@ -9,8 +9,11 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private let popoverLayout = DrawstatePopoverLayout()
     private var statusItem: NSStatusItem?
     private var menuBarButton: NSButton?
+    private var menuBatteryImageWidth: CGFloat?
     private let popover = NSPopover()
+    private var popoverHost: NSHostingController<DrawstatePanel>?
     private var welcomeWindow: NSWindow?
+    private var settingsWindow: NSWindow?
     private var cancellables = Set<AnyCancellable>()
     private var transientIdentity: String?
     private var transientStartedAt = Date()
@@ -47,9 +50,51 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func showSettings() {
-        guard let button = menuBarButton else { return }
-        if !popover.isShown { togglePopover(button) }
-        NotificationCenter.default.post(name: .drawstateShowSettings, object: nil)
+        if popover.isShown { popover.performClose(nil) }
+
+        let window: NSWindow
+        if let settingsWindow {
+            window = settingsWindow
+        } else {
+            let screen = menuBarButton?.window?.screen ?? NSScreen.main
+            let visibleFrame = screen?.visibleFrame
+            let size = NSSize(
+                width: min(590, visibleFrame.map { $0.width - 32 } ?? 590),
+                height: min(580, visibleFrame.map { $0.height - 52 } ?? 580)
+            )
+            window = NSWindow(
+                contentRect: NSRect(origin: .zero, size: size),
+                styleMask: [.titled, .closable, .miniaturizable, .resizable],
+                backing: .buffered,
+                defer: false
+            )
+            window.title = "Drawstate Settings"
+            window.identifier = NSUserInterfaceItemIdentifier("Drawstate.Settings")
+            window.isReleasedWhenClosed = false
+            window.isRestorable = false
+            window.collectionBehavior = [.moveToActiveSpace]
+            window.tabbingMode = .disallowed
+            window.delegate = self
+            let hosting = NSHostingView(rootView: DrawstateSettings())
+            hosting.sizingOptions = []
+            hosting.autoresizingMask = [.width, .height]
+            window.contentView = hosting
+            window.contentMinSize = NSSize(width: 460, height: 360)
+            window.setContentSize(size)
+            if let visibleFrame {
+                window.setFrameOrigin(NSPoint(
+                    x: visibleFrame.midX - window.frame.width / 2,
+                    y: visibleFrame.midY - window.frame.height / 2
+                ))
+            } else {
+                window.center()
+            }
+            settingsWindow = window
+        }
+
+        NSApp.activate(ignoringOtherApps: true)
+        if window.isMiniaturized { window.deminiaturize(nil) }
+        window.makeKeyAndOrderFront(nil)
     }
 
     private func configureStatusItem() {
@@ -66,11 +111,24 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         button.imagePosition = .imageLeading
         button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         button.imageScaling = .scaleProportionallyDown
+        button.postsFrameChangedNotifications = true
+        button.postsBoundsChangedNotifications = true
+        NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: button)
+            .merge(with: NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: button))
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.updatePopoverAnchor() }
+            .store(in: &cancellables)
         popover.behavior = .transient
         popover.animates = true
-        popover.contentViewController = NSHostingController(
-            rootView: DrawstatePanel(monitor: monitor, layout: popoverLayout)
+        let host = NSHostingController(
+            rootView: DrawstatePanel(monitor: monitor, layout: popoverLayout) { [weak self] in
+                self?.showSettings()
+            }
         )
+        // Keep native sizing in sync as dashboard cards change.
+        host.sizingOptions.insert(.preferredContentSize)
+        popoverHost = host
+        popover.contentViewController = host
         updateStatusItem()
     }
 
@@ -80,36 +138,22 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         } else {
             let presentationScreen = sender.window?.screen ?? NSScreen.main
             popoverLayout.update(for: presentationScreen)
-            popover.show(relativeTo: sender.bounds, of: sender, preferredEdge: .minY)
+            if let host = popoverHost {
+                DrawstatePopoverSizing.prepare(popover, host: host, width: popoverLayout.width)
+            }
+            popover.show(relativeTo: DrawstatePopoverAnchor.rect(for: sender, batteryWidth: menuBatteryImageWidth), of: sender, preferredEdge: .minY)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
-                self.constrainPopoverWindow(to: presentationScreen)
                 self.popover.contentViewController?.view.window?.makeFirstResponder(nil)
             }
         }
     }
 
-    private func constrainPopoverWindow(to preferredScreen: NSScreen?) {
-        guard let window = popover.contentViewController?.view.window,
-              let screen = preferredScreen ?? window.screen ?? NSScreen.main else { return }
-
-        let frame = window.frame
-        let visibleFrame = screen.visibleFrame
-        let origin = PopoverGeometry.clampedWindowOrigin(
-            originX: Double(frame.origin.x),
-            originY: Double(frame.origin.y),
-            windowWidth: Double(frame.width),
-            windowHeight: Double(frame.height),
-            visibleMinX: Double(visibleFrame.minX),
-            visibleMinY: Double(visibleFrame.minY),
-            visibleMaxX: Double(visibleFrame.maxX),
-            visibleMaxY: Double(visibleFrame.maxY)
-        )
-        let constrainedOrigin = NSPoint(x: origin.x, y: origin.y)
-
-        if constrainedOrigin != frame.origin {
-            window.setFrameOrigin(constrainedOrigin)
-        }
+    private func updatePopoverAnchor() {
+        guard popover.isShown, let button = menuBarButton else { return }
+        // Let AppKit place the window and arrow together, including at screen edges.
+        let anchor = DrawstatePopoverAnchor.rect(for: button, batteryWidth: menuBatteryImageWidth)
+        if popover.positioningRect != anchor { popover.positioningRect = anchor }
     }
 
     private func updateStatusItem() {
@@ -123,6 +167,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let showDirection = defaults.object(forKey: "showPowerDirectionSign") as? Bool ?? true
         let embeddedPercentage = defaults.object(forKey: "percentageInsideBatteryIcon") as? Bool ?? true
         let hideTemporary = defaults.object(forKey: "hideTemporaryMenuStates") as? Bool ?? true
+        let powerStatus = DrawstateMenuPowerStatus(sample: monitor.sample)
         let shouldEmbed = showIcon && showPercentage && embeddedPercentage &&
             PowerFormatting.roundedPercent(monitor.sample.batteryPercent) != nil
 
@@ -141,10 +186,10 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     ? PowerFormatting.compactWatts(monitor.displayWatts)
                     : PowerFormatting.watts(monitor.displayWatts)))
         }
-        if showRuntime, let runtimeText = runtimeMenuText(compact: compact, hideTemporary: hideTemporary) {
-            parts.append(runtimeText)
-        }
+        let runtimeText = showRuntime ? runtimeMenuText(compact: compact, hideTemporary: hideTemporary) : nil
+        if let runtimeText { parts.append(runtimeText) }
 
+        menuBatteryImageWidth = nil
         if showIcon || parts.isEmpty {
             if shouldEmbed,
                let percentage = PowerFormatting.roundedPercent(monitor.sample.batteryPercent) {
@@ -160,16 +205,33 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 )
                 button.image?.isTemplate = true
             }
+            if let battery = button.image {
+                menuBatteryImageWidth = battery.size.width
+                button.image = DrawstateMenuIconFactory.addingPowerStatus(powerStatus, to: battery)
+            }
         } else {
             button.image = nil
         }
-        button.title = parts.joined(separator: " ")
+        let title = parts.joined(separator: " ")
+        if button.title != title {
+            button.title = title
+            if let runtimeText, let font = button.font {
+                button.attributedTitle = DrawstateMenuRuntimeTypography.style(
+                    button.attributedTitle, runtime: runtimeText, font: font
+                )
+            }
+        }
         button.imagePosition = button.image == nil
             ? .noImage
-            : (button.title.isEmpty ? .imageOnly : .imageLeading)
+            : (title.isEmpty ? .imageOnly : .imageLeading)
         statusItem?.length = NSStatusItem.variableLength
-        button.toolTip = parts.isEmpty ? "Drawstate" : "Drawstate, \(parts.joined(separator: ", "))"
+        var accessibleParts = ["Drawstate", powerStatus.description]
+        if shouldEmbed { accessibleParts.append(PowerFormatting.percent(monitor.sample.batteryPercent)) }
+        accessibleParts.append(contentsOf: parts)
+        button.toolTip = accessibleParts.joined(separator: ", ")
         button.setAccessibilityLabel(button.toolTip)
+        // Status-item width is laid out by macOS after its image/title changes.
+        DispatchQueue.main.async { [weak self] in self?.updatePopoverAnchor() }
     }
 
     private var fallbackSymbol: String {
@@ -192,7 +254,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         case .paused: temporary = "Paused"
         case .external where !monitor.sample.isCharging: temporary = compact ? "Plugged" : "Connected"
         case .unavailable: temporary = compact ? "No data" : "Unavailable"
-        default: temporary = monitor.runtime == nil ? (compact ? "Calc…" : "Calculating…") : nil
+        default: temporary = nil
         }
         if transientIdentity != temporary {
             transientIdentity = temporary
@@ -242,8 +304,12 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func windowWillClose(_ notification: Notification) {
-        guard let window = notification.object as? NSWindow, window === welcomeWindow else { return }
-        UserDefaults.standard.set(true, forKey: "hasCompletedWelcome")
-        welcomeWindow = nil
+        guard let window = notification.object as? NSWindow else { return }
+        if window === settingsWindow {
+            settingsWindow = nil
+        } else if window === welcomeWindow {
+            UserDefaults.standard.set(true, forKey: "hasCompletedWelcome")
+            welcomeWindow = nil
+        }
     }
 }

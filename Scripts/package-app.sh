@@ -34,22 +34,35 @@ scratch_root=$(mktemp -d /private/tmp/drawstate-swiftpm.XXXXXX)
 app_dir="$staging_root/$app_name"
 trap 'rm -rf "$staging_root" "$scratch_root"' EXIT
 
-build_arguments=(--package-path "$project_dir" --scratch-path "$scratch_root" -c "$configuration")
+# Build each slice against the selected Apple SDK so native views use its current appearance.
+# The package still supplies the minimum macOS deployment target.
+sdk_path=$(xcrun --sdk macosx --show-sdk-path)
+build_arguments=(--package-path "$project_dir" --build-system native --sdk "$sdk_path" -c "$configuration")
 if [[ "$edition" == "app-store" ]]; then
   build_arguments+=(-Xswiftc -DAPP_STORE)
 fi
+architectures=($(uname -m))
 if [[ "$configuration" == "release" ]]; then
-  build_arguments+=(--arch arm64 --arch x86_64)
+  architectures=(arm64 x86_64)
 fi
 
 mkdir -p "$project_dir/build" "$output_dir"
 touch "$project_dir/build/.metadata_never_index"
 
-swift build "${build_arguments[@]}"
-binary_dir=$(swift build "${build_arguments[@]}" --show-bin-path)
+binaries=()
+for architecture in "${architectures[@]}"; do
+  slice_arguments=("${build_arguments[@]}" --arch "$architecture" --scratch-path "$scratch_root/$architecture")
+  swift build "${slice_arguments[@]}"
+  binary_dir=$(swift build "${slice_arguments[@]}" --show-bin-path)
+  binaries+=("$binary_dir/Drawstate")
+done
 
 mkdir -p "$app_dir/Contents/MacOS" "$app_dir/Contents/Resources"
-cp "$binary_dir/Drawstate" "$app_dir/Contents/MacOS/Drawstate"
+if (( ${#binaries} == 1 )); then
+  cp "${binaries[1]}" "$app_dir/Contents/MacOS/Drawstate"
+else
+  xcrun lipo -create "${binaries[@]}" -output "$app_dir/Contents/MacOS/Drawstate"
+fi
 if [[ "$edition" == "direct" ]]; then
   cp "$project_dir/Resources/ChargeLimitBridge.swift" "$app_dir/Contents/Resources/ChargeLimitBridge.swift"
 fi

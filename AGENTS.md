@@ -14,7 +14,7 @@ Drawstate is a native, local-only macOS menu bar utility that reports live power
 - Open a live details popover when its menu-bar control is clicked.
 - Offer opt-in startup through the standard macOS login-item service.
 - Degrade missing hardware telemetry to `—` or `Calculating…`, never a fabricated zero.
-- Preserve Kian Konrad Tajbakhsh as creator and primary developer, credit Leon Fischer-Appelt for providing the original idea that inspired Drawstate, and preserve the MIT open-source license. Do not imply a code contribution without documentation.
+- Use Kian Konrad for the public creator and primary developer credit, credit Leon Fischer-Appelt for providing the original idea that inspired Drawstate, and preserve the MIT open-source license. Do not imply a code contribution without documentation.
 - Preserve two separately packaged editions. Drawstate Direct is the GitHub/Homebrew edition with experimental charge-limit controls. The Mac App Store edition uses `APP_STORE`, App Sandbox, public telemetry only, and no charge-limit writer or bridge.
 
 The readings are estimates from macOS and battery telemetry, not calibrated wall-meter measurements.
@@ -36,7 +36,7 @@ Do not reintroduce former product names or legacy identifiers in source, documen
 | `Sources/Drawstate/DrawstateMain.swift` | SwiftUI app entry point and login-item configuration bootstrap. |
 | `Sources/Drawstate/DrawstateAppDelegate.swift` | Native status-item lifecycle, popover coordination, menu content, and welcome-window presentation. |
 | `Sources/Drawstate/DrawstatePanel.swift` | Live telemetry dashboard, power-flow cards, and charge-limit controls. |
-| `Sources/Drawstate/DrawstateSettings.swift` | Embedded settings UI, About information, and acknowledgments. |
+| `Sources/Drawstate/DrawstateSettings.swift` | Standalone settings tabs, About information, and acknowledgments. |
 | `Sources/Drawstate/DrawstateMenuIconFactory.swift` | Level-aware percentage-inside battery icon rendering and appearance cache. |
 | `Sources/Drawstate/DrawstatePopoverLayout.swift` | Screen-aware popover sizing. |
 | `Sources/Drawstate/DrawstateCredits.swift` | Canonical in-app creator and acknowledgment wording. |
@@ -66,8 +66,8 @@ The menu-bar carrier is a native AppKit `NSStatusItem` owned by `DrawstateAppDel
 - Its stable `autosaveName` preserves the user's preferred menu-bar position.
 - Its removal behavior enables native Command-drag repositioning and removal.
 - The status-item button toggles an `NSPopover` containing `DrawstatePanel`.
-- `DrawstatePanel` switches in place between the live dashboard and embedded settings. Its Settings button must not open a separate window.
-- `DrawstatePopoverLayout` constrains both overview and settings to one stable width and caps the settings height using the visible frame of the screen containing the status item. Update it before every popover presentation so secondary displays and changed resolutions remain safe.
+- `DrawstatePanel` shows the live dashboard. Its Settings button and Command–comma open one standalone Settings window with native tabs.
+- `DrawstatePopoverLayout` constrains the overview to a stable width using the visible frame of the screen containing the status item. Update it before every popover presentation so secondary displays and changed resolutions remain safe.
 - After opening, the implementation clears the first responder so the Settings control does not retain an unwanted blue focus ring.
 
 Do not replace the native item with a manually positioned `NSPanel`. That approach does not participate in menu-bar layout and cannot support native Command-drag repositioning. Also avoid a `TimelineView` inside a SwiftUI `MenuBarExtra` label; an earlier version caused an unbounded update loop. Sampling and status-item updates belong to `PowerMonitor` and `DrawstateAppDelegate`.
