@@ -1,4 +1,5 @@
 import AppKit
+import QuartzCore
 import XCTest
 import DrawstateCore
 @testable import Drawstate
@@ -36,7 +37,7 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
         XCTAssertNil(DrawstateMenuPowerStatus.unavailable.symbolName)
     }
 
-    func testRuntimeSpinnerReservesACompactSlotInTheNativeStatusButton() async throws {
+    func testRuntimeLoadingLineReservesACompactSlotInTheNativeStatusButton() async throws {
         try await MainActor.run {
             _ = NSApplication.shared
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -47,15 +48,50 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
             for title in ["", "+43W"] {
                 button.title = title
                 let baseWidth = cell.cellSize.width
-                button.attributedTitle = RuntimeSpinner.reservingSpace(in: button.attributedTitle)
+                button.attributedTitle = RuntimeLoadingLine.reservingSpace(in: button.attributedTitle)
                 let slotWidth = cell.cellSize.width - baseWidth
-                XCTAssertGreaterThanOrEqual(slotWidth, 14)
-                XCTAssertLessThanOrEqual(slotWidth, 24)
+                XCTAssertGreaterThanOrEqual(slotWidth, RuntimeLoadingLine.size.width)
+                XCTAssertLessThanOrEqual(slotWidth, 30)
             }
 
-            let spinner = RuntimeSpinner(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
-            button.addSubview(spinner)
-            XCTAssertNil(spinner.hitTest(NSPoint(x: 7, y: 7)))
+            let line = RuntimeLoadingLine()
+            line.install(in: button)
+            line.setLoading(true, reduceMotion: false)
+            button.setFrameSize(NSSize(width: cell.cellSize.width, height: 24))
+            button.layoutSubtreeIfNeeded()
+            XCTAssertTrue(button.bounds.contains(line.frame))
+            XCTAssertEqual(line.frame.width, 18)
+            XCTAssertEqual(line.frame.midY, button.bounds.midY)
+            XCTAssertNil(line.hitTest(NSPoint(x: 7, y: 4)))
+        }
+    }
+
+    func testRuntimeLoadingLineKeepsItsAnimationPhaseAcrossRefreshes() async throws {
+        try await MainActor.run {
+            _ = NSApplication.shared
+            let line = RuntimeLoadingLine()
+            line.setLoading(true, reduceMotion: false)
+            let track = try XCTUnwrap(line.layer?.sublayers?.first)
+            let segment = try XCTUnwrap(track.sublayers?.first)
+            let animation = try XCTUnwrap(segment.animation(forKey: "slide") as? CABasicAnimation)
+            XCTAssertEqual(track.bounds.size, CGSize(width: 18, height: 2))
+            XCTAssertEqual(animation.duration, 0.72)
+            XCTAssertEqual(animation.fromValue as? CGFloat, 3)
+            XCTAssertEqual(animation.toValue as? CGFloat, 15)
+            XCTAssertTrue(animation.autoreverses)
+
+            for _ in 0..<12 { line.setLoading(true, reduceMotion: false) }
+            XCTAssertEqual(segment.animation(forKey: "slide")?.beginTime, animation.beginTime)
+
+            line.setLoading(true, reduceMotion: true)
+            XCTAssertNil(segment.animation(forKey: "slide"))
+            XCTAssertFalse(line.isHidden)
+            XCTAssertEqual(segment.position.x, 9)
+
+            line.setLoading(true, reduceMotion: false)
+            line.setLoading(false, reduceMotion: false)
+            XCTAssertTrue(line.isHidden)
+            XCTAssertNil(segment.animation(forKey: "slide"))
         }
     }
 

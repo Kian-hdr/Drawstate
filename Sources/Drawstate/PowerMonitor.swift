@@ -139,7 +139,7 @@ final class PowerMonitor: ObservableObject {
     }
 
     var showsRuntimeProgress: Bool {
-        guard let missingRuntimeSince else { return false }
+        guard isRuntimePending, let missingRuntimeSince else { return false }
         return PowerFormatting.temporaryStatusIsVisible(since: missingRuntimeSince, now: sample.timestamp)
     }
 
@@ -181,7 +181,7 @@ final class PowerMonitor: ObservableObject {
 
     private func scheduleRuntimeRetry() {
         let retrySince = powerTransitionAt ?? missingRuntimeSince
-        guard runtime == nil,
+        guard (runtime == nil || missingRuntimeSince != nil),
               let retrySince,
               sample.timestamp.timeIntervalSince(retrySince) < 4,
               sample.state != .full
@@ -210,15 +210,22 @@ final class PowerMonitor: ObservableObject {
             let seconds = smoothing ? (runtimeSmoother.add(estimate.seconds) ?? estimate.seconds) : estimate.seconds
             runtime = RuntimeEstimate(seconds: seconds, source: estimate.source)
             missingRuntimeSince = nil
-        } else {
+            return
+        }
+
+        guard sample.state == .battery || sample.state == .charging else {
             runtime = nil
-            if sample.state == .battery || sample.state == .charging {
-                if self.sample.state != sample.state || missingRuntimeSince == nil {
-                    missingRuntimeSince = sample.timestamp
-                }
-            } else {
-                missingRuntimeSince = nil
-            }
+            missingRuntimeSince = nil
+            return
+        }
+
+        let samePowerMode = self.sample.state == sample.state
+            && self.sample.externalConnected == sample.externalConnected
+        let missingSince = samePowerMode ? (missingRuntimeSince ?? sample.timestamp) : sample.timestamp
+        missingRuntimeSince = missingSince
+        // Ride through a dropped reading within one power mode. Switching mode clears the estimate immediately.
+        if !samePowerMode || sample.timestamp.timeIntervalSince(missingSince) >= 0.5 {
+            runtime = nil
         }
     }
 
@@ -256,6 +263,7 @@ final class PowerMonitor: ObservableObject {
         powerBankRuntimeSmoother.reset()
         powerBankRuntimeEstimator.reset()
         previousPowerBankID = nil
+        runtime = nil
         missingRuntimeSince = nil
         powerTransitionAt = nil
         estimator.reset()

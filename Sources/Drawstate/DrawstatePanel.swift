@@ -124,7 +124,6 @@ struct DrawstatePanel: View {
             detailRow("Battery current", monitor.sample.currentAmps.map { String(format: "%+.2f A", $0) } ?? "—")
             detailRow("Adapter rating", PowerFormatting.watts(monitor.sample.adapterRatedWatts))
             detailRow("Cycle count", monitor.sample.cycleCount.map(String.init) ?? "—")
-            detailRow("Updated", monitor.sample.timestamp.formatted(date: .omitted, time: .standard))
         }
         .font(.caption)
     }
@@ -383,10 +382,8 @@ private struct MetricCard: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             if showsProgress {
-                ProgressView()
-                    .progressViewStyle(.circular)
-                    .controlSize(.small)
-                    .frame(height: 17)
+                RuntimeLoadingLineRepresentable()
+                    .frame(width: RuntimeLoadingLine.size.width, height: 17)
                     .accessibilityLabel("Estimating battery runtime")
             } else {
                 Text(value).font(.headline).monospacedDigit()
