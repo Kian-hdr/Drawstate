@@ -10,7 +10,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var statusItem: NSStatusItem?
     private var menuBarButton: NSButton?
     private var menuBatteryImageWidth: CGFloat?
-    private let runtimeLoadingLine = RuntimeLoadingLine()
+    private let runtimeLoadingDots = RuntimeLoadingDots()
     private var statusTitle: String?
     private let popover = NSPopover()
     private var popoverHost: NSHostingController<DrawstatePanel>?
@@ -113,7 +113,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         button.imagePosition = .imageLeading
         button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         button.imageScaling = .scaleProportionallyDown
-        runtimeLoadingLine.install(in: button)
+        runtimeLoadingDots.install(in: button)
         button.postsFrameChangedNotifications = true
         button.postsBoundsChangedNotifications = true
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: button)
@@ -222,18 +222,18 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             button.image = nil
         }
         let title = parts.joined(separator: " ")
-        if statusTitle != title || runtimeLoadingLine.isHidden == showsLoading {
+        if statusTitle != title || runtimeLoadingDots.isHidden == showsLoading {
             statusTitle = title
             button.title = title
             if showsLoading {
-                button.attributedTitle = RuntimeLoadingLine.reservingSpace(in: button.attributedTitle)
+                button.attributedTitle = RuntimeLoadingDots.reservingSpace(in: button.attributedTitle)
             } else if let runtimeText, let font = button.font {
                 button.attributedTitle = DrawstateMenuRuntimeTypography.style(
                     button.attributedTitle, runtime: runtimeText, font: font
                 )
             }
         }
-        runtimeLoadingLine.setLoading(showsLoading)
+        runtimeLoadingDots.setLoading(showsLoading)
         let imagePosition: NSControl.ImagePosition = button.image == nil
             ? .noImage
             : (title.isEmpty && !showsLoading ? .imageOnly : .imageLeading)

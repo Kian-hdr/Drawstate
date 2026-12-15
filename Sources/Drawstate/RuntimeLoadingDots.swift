@@ -2,27 +2,31 @@ import AppKit
 import QuartzCore
 import SwiftUI
 
-final class RuntimeLoadingLine: NSView {
+final class RuntimeLoadingDots: NSView {
     static let size = NSSize(width: 18, height: 8)
-    private static let lineHeight: CGFloat = 2
-    private static let segmentWidth: CGFloat = 6
+    private static let dotDiameter: CGFloat = 3
+    private static let dotSpacing: CGFloat = 5
+    private static let duration: CFTimeInterval = 1.35
+    private static let phaseOffsets: [CFTimeInterval] = [0, 1.19, 1.03]
     private static let soloSpacer = spacer(width: size.width + 4)
     private static let textSpacer = spacer(width: size.width + 7)
 
-    private let track = CALayer()
-    private let segment = CALayer()
+    private let dotGroup = CALayer()
+    private let dots = (0..<3).map { _ in CALayer() }
 
     init() {
         super.init(frame: NSRect(origin: .zero, size: Self.size))
         wantsLayer = true
-        track.frame = CGRect(x: 0, y: 3, width: Self.size.width, height: Self.lineHeight)
-        track.cornerRadius = Self.lineHeight / 2
-        track.masksToBounds = true
-        segment.bounds = CGRect(x: 0, y: 0, width: Self.segmentWidth, height: Self.lineHeight)
-        segment.position = CGPoint(x: Self.size.width / 2, y: Self.lineHeight / 2)
-        segment.cornerRadius = Self.lineHeight / 2
-        layer?.addSublayer(track)
-        track.addSublayer(segment)
+        dotGroup.bounds = CGRect(origin: .zero, size: Self.size)
+        dotGroup.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        layer?.addSublayer(dotGroup)
+        for (index, dot) in dots.enumerated() {
+            dot.bounds = CGRect(x: 0, y: 0, width: Self.dotDiameter, height: Self.dotDiameter)
+            dot.position = CGPoint(x: Self.size.width / 2 + CGFloat(index - 1) * Self.dotSpacing,
+                                   y: Self.size.height / 2)
+            dot.cornerRadius = Self.dotDiameter / 2
+            dotGroup.addSublayer(dot)
+        }
         updateColors()
     }
 
@@ -37,7 +41,7 @@ final class RuntimeLoadingLine: NSView {
         super.layout()
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        track.position = CGPoint(x: bounds.midX, y: bounds.midY)
+        dotGroup.position = CGPoint(x: bounds.midX, y: bounds.midY)
         CATransaction.commit()
     }
 
@@ -57,27 +61,30 @@ final class RuntimeLoadingLine: NSView {
     func setLoading(_ loading: Bool, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         if isHidden == loading { isHidden = !loading }
         guard loading, !reduceMotion else {
-            segment.removeAnimation(forKey: "slide")
+            for dot in dots { dot.removeAnimation(forKey: "fade") }
             return
         }
-        guard segment.animation(forKey: "slide") == nil else { return }
-        let animation = CABasicAnimation(keyPath: "position.x")
-        animation.fromValue = Self.segmentWidth / 2
-        animation.toValue = Self.size.width - Self.segmentWidth / 2
-        animation.beginTime = segment.convertTime(CACurrentMediaTime(), from: nil)
-        animation.duration = 0.72
-        animation.autoreverses = true
-        animation.repeatCount = .infinity
-        animation.timingFunction = CAMediaTimingFunction(name: .easeInEaseOut)
-        segment.add(animation, forKey: "slide")
+        guard dots.first?.animation(forKey: "fade") == nil else { return }
+        let start = CACurrentMediaTime()
+        let ease = CAMediaTimingFunction(name: .easeInEaseOut)
+        for (dot, phaseOffset) in zip(dots, Self.phaseOffsets) {
+            let animation = CAKeyframeAnimation(keyPath: "opacity")
+            animation.values = [NSNumber(value: 0.3), NSNumber(value: 1.0), NSNumber(value: 0.3)]
+            animation.keyTimes = [0, 0.45, 1]
+            animation.timingFunctions = [ease, ease]
+            animation.beginTime = dot.convertTime(start, from: nil) - phaseOffset
+            animation.duration = Self.duration
+            animation.repeatCount = .infinity
+            dot.add(animation, forKey: "fade")
+        }
     }
 
     private func updateColors() {
         effectiveAppearance.performAsCurrentDrawingAppearance {
             CATransaction.begin()
             CATransaction.setDisableActions(true)
-            track.backgroundColor = NSColor.labelColor.withAlphaComponent(0.22).cgColor
-            segment.backgroundColor = NSColor.labelColor.withAlphaComponent(0.86).cgColor
+            let color = NSColor.labelColor.cgColor
+            for dot in dots { dot.backgroundColor = color }
             CATransaction.commit()
         }
     }
@@ -91,7 +98,7 @@ final class RuntimeLoadingLine: NSView {
     private static func spacer(width: CGFloat) -> NSAttributedString {
         let size = NSSize(width: width, height: 1)
         let attachment = NSTextAttachment()
-        // A clear image gives the native button cell a stable width for the line.
+        // A clear image gives the native button cell a stable width for the dots.
         attachment.image = NSImage(size: size, flipped: false) { _ in true }
         attachment.bounds = NSRect(origin: .zero, size: size)
         return NSAttributedString(attachment: attachment)
@@ -101,12 +108,12 @@ final class RuntimeLoadingLine: NSView {
     override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }
 
-struct RuntimeLoadingLineRepresentable: NSViewRepresentable {
+struct RuntimeLoadingDotsRepresentable: NSViewRepresentable {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    func makeNSView(context: Context) -> RuntimeLoadingLine { RuntimeLoadingLine() }
+    func makeNSView(context: Context) -> RuntimeLoadingDots { RuntimeLoadingDots() }
 
-    func updateNSView(_ view: RuntimeLoadingLine, context: Context) {
+    func updateNSView(_ view: RuntimeLoadingDots, context: Context) {
         view.setLoading(true, reduceMotion: reduceMotion)
     }
 }

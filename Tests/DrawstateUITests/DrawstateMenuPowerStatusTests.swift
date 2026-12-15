@@ -39,7 +39,7 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
         XCTAssertNil(DrawstateMenuPowerStatus.unavailable.symbolName)
     }
 
-    func testRuntimeLoadingLineReservesACompactSlotInTheNativeStatusButton() async throws {
+    func testRuntimeLoadingDotsReservesACompactSlotInTheNativeStatusButton() async throws {
         try await MainActor.run {
             _ = NSApplication.shared
             let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
@@ -50,50 +50,53 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
             for title in ["", "+43W"] {
                 button.title = title
                 let baseWidth = cell.cellSize.width
-                button.attributedTitle = RuntimeLoadingLine.reservingSpace(in: button.attributedTitle)
+                button.attributedTitle = RuntimeLoadingDots.reservingSpace(in: button.attributedTitle)
                 let slotWidth = cell.cellSize.width - baseWidth
-                XCTAssertGreaterThanOrEqual(slotWidth, RuntimeLoadingLine.size.width)
+                XCTAssertGreaterThanOrEqual(slotWidth, RuntimeLoadingDots.size.width)
                 XCTAssertLessThanOrEqual(slotWidth, 30)
             }
 
-            let line = RuntimeLoadingLine()
-            line.install(in: button)
-            line.setLoading(true, reduceMotion: false)
+            let dots = RuntimeLoadingDots()
+            dots.install(in: button)
+            dots.setLoading(true, reduceMotion: false)
             button.setFrameSize(NSSize(width: cell.cellSize.width, height: 24))
             button.layoutSubtreeIfNeeded()
-            XCTAssertTrue(button.bounds.contains(line.frame))
-            XCTAssertEqual(line.frame.width, 18)
-            XCTAssertEqual(line.frame.midY, button.bounds.midY)
-            XCTAssertNil(line.hitTest(NSPoint(x: 7, y: 4)))
+            XCTAssertTrue(button.bounds.contains(dots.frame))
+            XCTAssertEqual(dots.frame.width, 18)
+            XCTAssertEqual(dots.frame.midY, button.bounds.midY)
+            XCTAssertNil(dots.hitTest(NSPoint(x: 7, y: 4)))
         }
     }
 
-    func testRuntimeLoadingLineKeepsItsAnimationPhaseAcrossRefreshes() async throws {
+    func testRuntimeLoadingDotsKeepTheirPositionsAndAnimationPhases() async throws {
         try await MainActor.run {
             _ = NSApplication.shared
-            let line = RuntimeLoadingLine()
-            line.setLoading(true, reduceMotion: false)
-            let track = try XCTUnwrap(line.layer?.sublayers?.first)
-            let segment = try XCTUnwrap(track.sublayers?.first)
-            let animation = try XCTUnwrap(segment.animation(forKey: "slide") as? CABasicAnimation)
-            XCTAssertEqual(track.bounds.size, CGSize(width: 18, height: 2))
-            XCTAssertEqual(animation.duration, 0.72)
-            XCTAssertEqual(animation.fromValue as? CGFloat, 3)
-            XCTAssertEqual(animation.toValue as? CGFloat, 15)
-            XCTAssertTrue(animation.autoreverses)
+            let indicator = RuntimeLoadingDots()
+            indicator.setLoading(true, reduceMotion: false)
+            let dots = try XCTUnwrap(indicator.layer?.sublayers?.first?.sublayers)
+            XCTAssertEqual(dots.map(\.position), [CGPoint(x: 4, y: 4), CGPoint(x: 9, y: 4), CGPoint(x: 14, y: 4)])
+            XCTAssertEqual(dots.map { $0.bounds.size }, Array(repeating: CGSize(width: 3, height: 3), count: 3))
+            let animations = try dots.map { try XCTUnwrap($0.animation(forKey: "fade") as? CAKeyframeAnimation) }
+            for animation in animations {
+                XCTAssertEqual(animation.keyPath, "opacity")
+                XCTAssertEqual(animation.duration, 1.35)
+                XCTAssertEqual(animation.values?.compactMap { ($0 as? NSNumber)?.doubleValue }, [0.3, 1, 0.3])
+                XCTAssertEqual(animation.keyTimes?.map(\.doubleValue), [0, 0.45, 1])
+            }
+            XCTAssertEqual(animations[0].beginTime - animations[1].beginTime, 1.19, accuracy: 0.001)
+            XCTAssertEqual(animations[0].beginTime - animations[2].beginTime, 1.03, accuracy: 0.001)
 
-            for _ in 0..<12 { line.setLoading(true, reduceMotion: false) }
-            XCTAssertEqual(segment.animation(forKey: "slide")?.beginTime, animation.beginTime)
+            for _ in 0..<12 { indicator.setLoading(true, reduceMotion: false) }
+            XCTAssertEqual(dots.compactMap { $0.animation(forKey: "fade")?.beginTime }, animations.map(\.beginTime))
 
-            line.setLoading(true, reduceMotion: true)
-            XCTAssertNil(segment.animation(forKey: "slide"))
-            XCTAssertFalse(line.isHidden)
-            XCTAssertEqual(segment.position.x, 9)
+            indicator.setLoading(true, reduceMotion: true)
+            XCTAssertFalse(indicator.isHidden)
+            XCTAssertTrue(dots.allSatisfy { $0.animation(forKey: "fade") == nil && $0.opacity == 1 })
 
-            line.setLoading(true, reduceMotion: false)
-            line.setLoading(false, reduceMotion: false)
-            XCTAssertTrue(line.isHidden)
-            XCTAssertNil(segment.animation(forKey: "slide"))
+            indicator.setLoading(true, reduceMotion: false)
+            indicator.setLoading(false, reduceMotion: false)
+            XCTAssertTrue(indicator.isHidden)
+            XCTAssertTrue(dots.allSatisfy { $0.animation(forKey: "fade") == nil })
         }
     }
 

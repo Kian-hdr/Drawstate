@@ -384,8 +384,8 @@ private struct MetricCard: View {
             .font(.caption)
             .foregroundStyle(.secondary)
             if showsProgress {
-                RuntimeLoadingLineRepresentable()
-                    .frame(width: RuntimeLoadingLine.size.width, height: 17)
+                RuntimeLoadingDotsRepresentable()
+                    .frame(width: RuntimeLoadingDots.size.width, height: 17)
                     .accessibilityLabel("Estimating battery runtime")
             } else if let valueSymbol {
                 Image(systemName: valueSymbol)
