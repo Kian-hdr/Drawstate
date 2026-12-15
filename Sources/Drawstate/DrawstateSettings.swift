@@ -152,6 +152,7 @@ struct DrawstateSettings: View {
     private var aboutSettings: some View {
         Form {
             Section("About") {
+                DrawstateAboutHeader()
                 LabeledContent("Edition", value: editionName)
                 LabeledContent("Creator", value: DrawstateCredits.creator)
                 LabeledContent("License", value: "MIT License")

@@ -98,6 +98,12 @@ else
   cp "$project_dir/Resources/AppIcon.icns" "$app_dir/Contents/Resources/Drawstate.icns"
   echo "Icon Composer compilation unavailable; using the compatible ICNS fallback."
 fi
+# Use the existing light/dark artwork for the About panel on all supported macOS versions.
+for appearance in Light Dark; do
+  sips -Z 256 "$project_dir/Resources/AppIconAppearances/AppIcon-$appearance-1024.png" \
+    --out "$app_dir/Contents/Resources/AboutIcon-$appearance.png" >/dev/null
+done
+
 cp "$project_dir/Resources/PrivacyInfo.xcprivacy" "$app_dir/Contents/Resources/PrivacyInfo.xcprivacy"
 cp "$project_dir/LICENSE" "$app_dir/Contents/Resources/LICENSE.txt"
 xattr -cr "$app_dir"
