@@ -47,6 +47,8 @@ Configure these repository secrets before tagging a release:
 
 ## Review and publication
 
+Use the app version alone in the public release title, tag, download filenames, Homebrew cask, and About panel. Keep build identifiers in the app bundle and release verification records.
+
 1. Verify the DMG signature, notarization ticket, Gatekeeper assessment, hash, mounted contents, install, and launch. Record the exact tested version and hash.
 2. Prepare release notes and a GitHub draft release with the versioned DMG, its `.sha256` file, and any optional ZIP. Creating even a draft release or uploading its assets requires Kian's explicit approval immediately before the external action.
 3. Review the draft, then obtain separate approval before making it public. Download the published DMG and confirm its SHA-256 matches the approved file.

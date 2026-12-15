@@ -2,6 +2,13 @@
 
 All notable changes will be documented here.
 
+## 1.1.0 - 2026-12-15
+
+- Show three animated loading dots beside the battery while Drawstate waits for a runtime estimate.
+- Refresh more frequently after plugging in or unplugging. Use a valid battery-driver estimate while the public macOS estimate is pending.
+- Show a pause icon when charging is paused and simplify Electrical Details.
+- Show the light or dark Drawstate icon and the app version in Settings → About.
+
 ## 1.0.17 - 2026-12-13
 
 - Open Settings in a separate window with native Liquid Glass tabs on macOS 26 and later.

@@ -32,10 +32,7 @@ struct DrawstateAboutHeader: View {
 
     var versionLabel: String? {
         let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String
-        let build = bundle.object(forInfoDictionaryKey: "CFBundleVersion") as? String
-        if let version, let build { return "Version \(version) (\(build))" }
-        if let version { return "Version \(version)" }
-        return build.map { "Build \($0)" }
+        return version.map { "Version \($0)" }
     }
 
     func icon(for colorScheme: ColorScheme) -> NSImage {

@@ -29,7 +29,7 @@ final class DrawstateSettingsWindowTests: XCTestCase {
         }
 
         let header = DrawstateAboutHeader(bundle: try XCTUnwrap(Bundle(url: location)))
-        XCTAssertEqual(header.versionLabel, "Version 9.8.7 (42)")
+        XCTAssertEqual(header.versionLabel, "Version 9.8.7")
         for (scheme, suffix) in [(ColorScheme.light, "Light"), (.dark, "Dark")] {
             let icon = header.icon(for: scheme)
             let expected = try XCTUnwrap(NSImage(contentsOf: resources.appendingPathComponent("AboutIcon-\(suffix).png")))
