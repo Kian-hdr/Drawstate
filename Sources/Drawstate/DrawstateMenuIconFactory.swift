@@ -5,11 +5,15 @@ import CoreText
 enum DrawstateMenuIconFactory {
     private static var cache: [String: NSImage] = [:]
 
+    static func powerStatusSymbol(_ status: DrawstateMenuPowerStatus) -> NSImage? {
+        guard let symbolName = status.symbolName else { return nil }
+        return NSImage(systemSymbolName: symbolName, accessibilityDescription: status.description)?
+            .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold))
+    }
+
     /// Keep the percentage legible; put connection status beside, never over, it.
     static func addingPowerStatus(_ status: DrawstateMenuPowerStatus, to battery: NSImage) -> NSImage {
-        guard let symbolName = status.symbolName,
-              let symbol = NSImage(systemSymbolName: symbolName, accessibilityDescription: status.description)?
-                .withSymbolConfiguration(.init(pointSize: 11, weight: .semibold)) else { return battery }
+        guard let symbol = powerStatusSymbol(status) else { return battery }
         let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         let color: NSColor = isDark ? .white : .black
         let badgeWidth: CGFloat = 12

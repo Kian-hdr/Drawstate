@@ -18,7 +18,8 @@ enum DrawstateMenuPowerStatus: Equatable {
     var symbolName: String? {
         switch self {
         case .charging: return "bolt.fill"
-        case .pluggedIn, .full, .paused: return "powerplug.fill"
+        case .paused: return "pause.fill"
+        case .pluggedIn, .full: return "powerplug.fill"
         case .battery, .unavailable: return nil
         }
     }

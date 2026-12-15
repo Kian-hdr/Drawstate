@@ -192,10 +192,11 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let showsLoading = showRuntime && monitor.isRuntimePending
         let runtimeText = showRuntime && !showsLoading
             ? runtimeMenuText(compact: compact, hideTemporary: hideTemporary) : nil
-        if let runtimeText { parts.append(runtimeText) }
+        let showsPause = powerStatus == .paused && runtimeText != nil
+        if let runtimeText, !showsPause { parts.append(runtimeText) }
 
         menuBatteryImageWidth = nil
-        if showIcon || (parts.isEmpty && !showsLoading) {
+        if showIcon || (parts.isEmpty && !showsLoading && !showsPause) {
             if shouldEmbed,
                let percentage = PowerFormatting.roundedPercent(monitor.sample.batteryPercent) {
                 button.image = DrawstateMenuIconFactory.batteryPercentageImage(percentage)
@@ -214,6 +215,9 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                 menuBatteryImageWidth = battery.size.width
                 button.image = DrawstateMenuIconFactory.addingPowerStatus(powerStatus, to: battery)
             }
+        } else if showsPause {
+            button.image = DrawstateMenuIconFactory.powerStatusSymbol(.paused)
+            button.image?.isTemplate = true
         } else {
             button.image = nil
         }

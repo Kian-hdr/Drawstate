@@ -31,6 +31,8 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
     func testAccessibleDescriptionsExplainConnectionAndChargingSeparately() {
         XCTAssertEqual(DrawstateMenuPowerStatus.charging.description, "Plugged in, charging")
         XCTAssertEqual(DrawstateMenuPowerStatus.paused.description, "Plugged in, charging paused")
+        XCTAssertEqual(DrawstateMenuPowerStatus.paused.symbolName, "pause.fill")
+        XCTAssertEqual(DrawstateMenuPowerStatus.pluggedIn.symbolName, "powerplug.fill")
         XCTAssertEqual(DrawstateMenuPowerStatus.full.description, "Plugged in, fully charged")
         XCTAssertEqual(DrawstateMenuPowerStatus.pluggedIn.description, "Plugged in, not charging")
         XCTAssertNil(DrawstateMenuPowerStatus.battery.symbolName)
@@ -106,9 +108,11 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
                     let battery = DrawstateMenuIconFactory.batteryPercentageImage(percent)
                     XCTAssertTrue(DrawstateMenuIconFactory.addingPowerStatus(.battery, to: battery) === battery)
                     let charging = DrawstateMenuIconFactory.addingPowerStatus(.charging, to: battery)
-                    let plugged = DrawstateMenuIconFactory.addingPowerStatus(.paused, to: battery)
+                    let plugged = DrawstateMenuIconFactory.addingPowerStatus(.pluggedIn, to: battery)
+                    let paused = DrawstateMenuIconFactory.addingPowerStatus(.paused, to: battery)
                     XCTAssertEqual(charging.size.width, battery.size.width + 14)
                     XCTAssertEqual(plugged.size, charging.size)
+                    XCTAssertEqual(paused.size, charging.size)
                     XCTAssertFalse(charging.isTemplate)
                     let batteryPixels = try raster(battery)
                     let chargingPixels = try raster(charging)
@@ -120,6 +124,12 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
                     }
                     XCTAssertNotEqual(chargingPixels.representation(using: .png, properties: [:]),
                                       pluggedPixels.representation(using: .png, properties: [:]))
+                    let pausedPixels = try raster(paused)
+                    XCTAssertNotEqual(pausedPixels.representation(using: .png, properties: [:]),
+                                      pluggedPixels.representation(using: .png, properties: [:]))
+                    XCTAssertTrue((32..<44).contains { x in
+                        (0..<16).contains { y in (pausedPixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 }
+                    })
                     XCTAssertTrue((32..<44).contains { x in
                         (0..<16).contains { y in (pluggedPixels.colorAt(x: x, y: y)?.alphaComponent ?? 0) > 0.1 }
                     })

@@ -47,7 +47,8 @@ struct DrawstatePanel: View {
                         value: monitor.primaryRuntimeValue,
                         subtitle: monitor.runtimeSource,
                         icon: "clock",
-                        showsProgress: monitor.showsRuntimeProgress
+                        showsProgress: monitor.showsRuntimeProgress,
+                        valueSymbol: monitor.sample.state == .paused ? DrawstateMenuPowerStatus.paused.symbolName : nil
                     )
                 }
                 if showBatteryCard {
@@ -371,6 +372,7 @@ private struct MetricCard: View {
     var subtitle: String? = nil
     let icon: String
     var showsProgress = false
+    var valueSymbol: String? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 5) {
@@ -385,6 +387,10 @@ private struct MetricCard: View {
                 RuntimeLoadingLineRepresentable()
                     .frame(width: RuntimeLoadingLine.size.width, height: 17)
                     .accessibilityLabel("Estimating battery runtime")
+            } else if let valueSymbol {
+                Image(systemName: valueSymbol)
+                    .font(.headline)
+                    .accessibilityLabel(value)
             } else {
                 Text(value).font(.headline).monospacedDigit()
             }
