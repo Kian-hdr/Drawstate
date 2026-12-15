@@ -89,7 +89,7 @@ public enum PowerFormatting {
 
     public static func runtime(_ estimate: RuntimeEstimate?) -> String {
         guard let estimate, estimate.seconds.isFinite, estimate.seconds >= 60 else {
-            return "Calculating…"
+            return "—"
         }
         let totalMinutes = Int(estimate.seconds / 60.0)
         let days = totalMinutes / 1_440

@@ -23,6 +23,8 @@ final class PowerMonitor: ObservableObject {
     private var estimator = RuntimeEstimator()
     private var timer: Timer?
     private var batterySettingsTimer: Timer?
+    private var runtimeRetryTimer: Timer?
+    private var powerTransitionAt: Date?
     private var previousExternalState: Bool?
     private var missingRuntimeSince: Date?
     private var previousPowerBankID: String?
@@ -44,10 +46,13 @@ final class PowerMonitor: ObservableObject {
         refresh()
         refreshBatterySettings()
         installPowerSourceNotifications()
-        timer = Timer.scheduledTimer(withTimeInterval: 1, repeats: true) { [weak self] _ in
+        timer = Timer(timeInterval: 1, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.refresh() }
         }
-        timer?.tolerance = 0.12
+        if let timer {
+            timer.tolerance = 0.12
+            RunLoop.main.add(timer, forMode: .common)
+        }
         batterySettingsTimer = Timer.scheduledTimer(withTimeInterval: 15, repeats: true) { [weak self] _ in
             Task { @MainActor in
                 self?.refreshBatterySettings()
@@ -76,8 +81,9 @@ final class PowerMonitor: ObservableObject {
     deinit {
         timer?.invalidate()
         batterySettingsTimer?.invalidate()
+        runtimeRetryTimer?.invalidate()
         if let powerSourceRunLoopSource {
-            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .defaultMode)
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .commonModes)
             CFRunLoopSourceInvalidate(powerSourceRunLoopSource)
         }
         NSWorkspace.shared.notificationCenter.removeObserver(self)
@@ -128,6 +134,10 @@ final class PowerMonitor: ObservableObject {
         runtime?.source.rawValue
     }
 
+    var isRuntimePending: Bool {
+        runtime == nil && (sample.state == .battery || sample.state == .charging)
+    }
+
     var showsRuntimeProgress: Bool {
         guard let missingRuntimeSince else { return false }
         return PowerFormatting.temporaryStatusIsVisible(since: missingRuntimeSince, now: sample.timestamp)
@@ -141,6 +151,7 @@ final class PowerMonitor: ObservableObject {
         var newSample = reader.read()
         newSample.usbPower = usbPowerFreshness.update(newSample.usbPower, now: newSample.timestamp)
         if let previousExternalState, previousExternalState != newSample.externalConnected {
+            powerTransitionAt = newSample.timestamp
             wattSmoother.reset()
             runtimeSmoother.reset()
             estimator.reset()
@@ -165,6 +176,31 @@ final class PowerMonitor: ObservableObject {
 
         updatePowerBanks(for: newSample, macRuntime: runtime, smoothing: useSmoothing)
         sample = newSample
+        scheduleRuntimeRetry()
+    }
+
+    private func scheduleRuntimeRetry() {
+        let retrySince = powerTransitionAt ?? missingRuntimeSince
+        guard runtime == nil,
+              let retrySince,
+              sample.timestamp.timeIntervalSince(retrySince) < 4,
+              sample.state != .full
+        else {
+            runtimeRetryTimer?.invalidate()
+            runtimeRetryTimer = nil
+            powerTransitionAt = nil
+            return
+        }
+        guard runtimeRetryTimer == nil else { return }
+        let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] timer in
+            MainActor.assumeIsolated {
+                guard let self, self.runtimeRetryTimer === timer else { return }
+                self.runtimeRetryTimer = nil
+                self.refresh()
+            }
+        }
+        runtimeRetryTimer = timer
+        RunLoop.main.add(timer, forMode: .common)
     }
 
     private func updateRuntime(for sample: PowerSample, smoothing: Bool) {
@@ -221,6 +257,7 @@ final class PowerMonitor: ObservableObject {
         powerBankRuntimeEstimator.reset()
         previousPowerBankID = nil
         missingRuntimeSince = nil
+        powerTransitionAt = nil
         estimator.reset()
         refresh()
 #if !APP_STORE
@@ -289,7 +326,7 @@ final class PowerMonitor: ObservableObject {
 
         let source = unmanagedSource.takeRetainedValue()
         powerSourceRunLoopSource = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .defaultMode)
+        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
     }
 }
 

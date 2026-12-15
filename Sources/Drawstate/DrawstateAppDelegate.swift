@@ -10,6 +10,8 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var statusItem: NSStatusItem?
     private var menuBarButton: NSButton?
     private var menuBatteryImageWidth: CGFloat?
+    private let runtimeSpinner = RuntimeSpinner()
+    private var statusTitle: String?
     private let popover = NSPopover()
     private var popoverHost: NSHostingController<DrawstatePanel>?
     private var welcomeWindow: NSWindow?
@@ -111,6 +113,20 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         button.imagePosition = .imageLeading
         button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
         button.imageScaling = .scaleProportionallyDown
+        runtimeSpinner.style = .spinning
+        runtimeSpinner.controlSize = .small
+        runtimeSpinner.isIndeterminate = true
+        runtimeSpinner.isDisplayedWhenStopped = false
+        runtimeSpinner.isHidden = true
+        runtimeSpinner.setAccessibilityElement(false)
+        runtimeSpinner.translatesAutoresizingMaskIntoConstraints = false
+        button.addSubview(runtimeSpinner)
+        NSLayoutConstraint.activate([
+            runtimeSpinner.widthAnchor.constraint(equalToConstant: 14),
+            runtimeSpinner.heightAnchor.constraint(equalTo: runtimeSpinner.widthAnchor),
+            runtimeSpinner.centerYAnchor.constraint(equalTo: button.centerYAnchor),
+            runtimeSpinner.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -6)
+        ])
         button.postsFrameChangedNotifications = true
         button.postsBoundsChangedNotifications = true
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: button)
@@ -186,11 +202,13 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     ? PowerFormatting.compactWatts(monitor.displayWatts)
                     : PowerFormatting.watts(monitor.displayWatts)))
         }
-        let runtimeText = showRuntime ? runtimeMenuText(compact: compact, hideTemporary: hideTemporary) : nil
+        let showsSpinner = showRuntime && monitor.isRuntimePending
+        let runtimeText = showRuntime && !showsSpinner
+            ? runtimeMenuText(compact: compact, hideTemporary: hideTemporary) : nil
         if let runtimeText { parts.append(runtimeText) }
 
         menuBatteryImageWidth = nil
-        if showIcon || parts.isEmpty {
+        if showIcon || (parts.isEmpty && !showsSpinner) {
             if shouldEmbed,
                let percentage = PowerFormatting.roundedPercent(monitor.sample.batteryPercent) {
                 button.image = DrawstateMenuIconFactory.batteryPercentageImage(percentage)
@@ -213,21 +231,31 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             button.image = nil
         }
         let title = parts.joined(separator: " ")
-        if button.title != title {
+        if statusTitle != title || runtimeSpinner.isHidden == showsSpinner {
+            statusTitle = title
             button.title = title
-            if let runtimeText, let font = button.font {
-                button.attributedTitle = DrawstateMenuRuntimeTypography.style(
-                    button.attributedTitle, runtime: runtimeText, font: font
-                )
+            if showsSpinner {
+                button.attributedTitle = RuntimeSpinner.reservingSpace(in: button.attributedTitle)
+                runtimeSpinner.isHidden = false
+                runtimeSpinner.startAnimation(nil)
+            } else {
+                runtimeSpinner.stopAnimation(nil)
+                runtimeSpinner.isHidden = true
+                if let runtimeText, let font = button.font {
+                    button.attributedTitle = DrawstateMenuRuntimeTypography.style(
+                        button.attributedTitle, runtime: runtimeText, font: font
+                    )
+                }
             }
         }
         button.imagePosition = button.image == nil
             ? .noImage
-            : (title.isEmpty ? .imageOnly : .imageLeading)
+            : (title.isEmpty && !showsSpinner ? .imageOnly : .imageLeading)
         statusItem?.length = NSStatusItem.variableLength
         var accessibleParts = ["Drawstate", powerStatus.description]
         if shouldEmbed { accessibleParts.append(PowerFormatting.percent(monitor.sample.batteryPercent)) }
         accessibleParts.append(contentsOf: parts)
+        if showsSpinner { accessibleParts.append("Estimating battery runtime") }
         button.toolTip = accessibleParts.joined(separator: ", ")
         button.setAccessibilityLabel(button.toolTip)
         // Status-item width is laid out by macOS after its image/title changes.
@@ -312,4 +340,27 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             welcomeWindow = nil
         }
     }
+}
+
+/// Leaves the entire status button clickable, including the spinner.
+final class RuntimeSpinner: NSProgressIndicator {
+    private static let emptyTitleSpacer = spacer(width: 14)
+    private static let textTitleSpacer = spacer(width: 19)
+
+    static func reservingSpace(in title: NSAttributedString) -> NSAttributedString {
+        let paddedTitle = NSMutableAttributedString(attributedString: title)
+        paddedTitle.append(title.length == 0 ? emptyTitleSpacer : textTitleSpacer)
+        return paddedTitle
+    }
+
+    private static func spacer(width: CGFloat) -> NSAttributedString {
+        let size = NSSize(width: width, height: 1)
+        let attachment = NSTextAttachment()
+        // The native button cell collapses attachments that lack an image.
+        attachment.image = NSImage(size: size, flipped: false) { _ in true }
+        attachment.bounds = NSRect(origin: .zero, size: size)
+        return NSAttributedString(attachment: attachment)
+    }
+
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
 }

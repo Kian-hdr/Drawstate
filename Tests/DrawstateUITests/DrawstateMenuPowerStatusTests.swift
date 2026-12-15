@@ -36,6 +36,29 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
         XCTAssertNil(DrawstateMenuPowerStatus.unavailable.symbolName)
     }
 
+    func testRuntimeSpinnerReservesACompactSlotInTheNativeStatusButton() async throws {
+        try await MainActor.run {
+            _ = NSApplication.shared
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            defer { NSStatusBar.system.removeStatusItem(item) }
+            let button = try XCTUnwrap(item.button)
+            let cell = try XCTUnwrap(button.cell)
+            button.font = .monospacedDigitSystemFont(ofSize: NSFont.systemFontSize, weight: .regular)
+            for title in ["", "+43W"] {
+                button.title = title
+                let baseWidth = cell.cellSize.width
+                button.attributedTitle = RuntimeSpinner.reservingSpace(in: button.attributedTitle)
+                let slotWidth = cell.cellSize.width - baseWidth
+                XCTAssertGreaterThanOrEqual(slotWidth, 14)
+                XCTAssertLessThanOrEqual(slotWidth, 24)
+            }
+
+            let spinner = RuntimeSpinner(frame: NSRect(x: 0, y: 0, width: 14, height: 14))
+            button.addSubview(spinner)
+            XCTAssertNil(spinner.hitTest(NSPoint(x: 7, y: 7)))
+        }
+    }
+
     func testBadgesPreserveBatteryPixelsAndRenderInBothAppearances() async throws {
         try await MainActor.run {
             _ = NSApplication.shared

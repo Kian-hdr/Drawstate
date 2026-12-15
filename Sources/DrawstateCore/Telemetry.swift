@@ -55,6 +55,30 @@ public enum TelemetryValue {
         return voltage * current
     }
 
+    static func batteryTimeMinutes(_ value: Any?) -> Double? {
+        guard let minutes = positiveDouble(value), minutes < Double(UInt16.max) else { return nil }
+        return minutes
+    }
+
+    static func applyBatteryTimes(
+        _ properties: [String: Any], publicExternalState: Bool, to sample: inout PowerSample
+    ) {
+        // A plug event can update the battery driver ahead of the public power-source snapshot.
+        if publicExternalState != sample.externalConnected {
+            sample.systemTimeToFullMinutes = nil
+            sample.systemTimeToEmptyMinutes = nil
+        }
+        let watts = sample.batteryFlowWatts ?? 0
+        let amps = sample.currentAmps ?? 0
+        if sample.externalConnected, sample.isCharging, (watts >= 0.5 || amps > 0) {
+            sample.systemTimeToFullMinutes = sample.systemTimeToFullMinutes
+                ?? batteryTimeMinutes(properties["AvgTimeToFull"])
+        } else if !sample.externalConnected, (watts <= -0.5 || amps < 0) {
+            sample.systemTimeToEmptyMinutes = sample.systemTimeToEmptyMinutes
+                ?? batteryTimeMinutes(properties["AvgTimeToEmpty"])
+        }
+    }
+
     public static func publicHealthPercent(_ dictionary: [String: Any]) -> Double? {
         guard let maximum = positiveDouble(dictionary["Max Capacity"]),
               let design = positiveDouble(dictionary["DesignCapacity"]) else {
@@ -101,8 +125,8 @@ public struct PowerTelemetryReader {
             sample.currentAmps = TelemetryValue.publicCurrentAmps(description)
             sample.batteryFlowWatts = TelemetryValue.publicBatteryWatts(description)
             sample.healthPercent = TelemetryValue.publicHealthPercent(description)
-            sample.systemTimeToFullMinutes = validMinutes(description["Time to Full Charge"])
-            sample.systemTimeToEmptyMinutes = validMinutes(description["Time to Empty"])
+            sample.systemTimeToFullMinutes = TelemetryValue.batteryTimeMinutes(description["Time to Full Charge"])
+            sample.systemTimeToEmptyMinutes = TelemetryValue.batteryTimeMinutes(description["Time to Empty"])
             break
         }
 
@@ -130,6 +154,7 @@ public struct PowerTelemetryReader {
         sample.usbPower = USBPowerParser.parse(properties["PowerOutDetails"])
 #endif
 
+        let publicExternalState = sample.externalConnected
         sample.externalConnected = bool(properties["ExternalConnected"]) ?? sample.externalConnected
         sample.isCharging = bool(properties["IsCharging"]) ?? sample.isCharging
         sample.fullyCharged = bool(properties["FullyCharged"]) ?? sample.fullyCharged
@@ -171,6 +196,7 @@ public struct PowerTelemetryReader {
            let current = sample.currentAmps {
             sample.batteryFlowWatts = voltage * current
         }
+        TelemetryValue.applyBatteryTimes(properties, publicExternalState: publicExternalState, to: &sample)
         if sample.systemLoadWatts == nil, !sample.externalConnected,
            let batteryFlow = sample.batteryFlowWatts, batteryFlow < 0 {
             sample.systemLoadWatts = abs(batteryFlow)
@@ -196,13 +222,6 @@ public struct PowerTelemetryReader {
             return .external
         }
         return sample.batteryPercent == nil ? .unavailable : .battery
-    }
-
-    private func validMinutes(_ value: Any?) -> Double? {
-        guard let number = value as? NSNumber else { return nil }
-        let minutes = number.doubleValue
-        guard minutes > 0, minutes < 100_000 else { return nil }
-        return minutes
     }
 
     private func bool(_ value: Any?) -> Bool? {

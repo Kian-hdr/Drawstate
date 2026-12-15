@@ -41,7 +41,7 @@ final class DrawstateCoreTests: XCTestCase {
         XCTAssertEqual(PowerFormatting.runtime(.init(seconds: 42 * 60, source: .system)), "42m")
         XCTAssertEqual(PowerFormatting.runtime(.init(seconds: 6 * 3_600 + 12 * 60, source: .system)), "6h 12m")
         XCTAssertEqual(PowerFormatting.runtime(.init(seconds: 28 * 3_600, source: .system)), "1d 4h")
-        XCTAssertEqual(PowerFormatting.runtime(nil), "Calculating…")
+        XCTAssertEqual(PowerFormatting.runtime(nil), "—")
         XCTAssertEqual(PowerFormatting.compactRuntime(.init(seconds: 6 * 3_600 + 12 * 60, source: .system)), "6h12m")
         XCTAssertEqual(PowerFormatting.compactRuntime(.init(seconds: 28 * 3_600, source: .system)), "1d4h")
         XCTAssertEqual(PowerFormatting.percent(68.4), "68%")
@@ -104,6 +104,44 @@ final class DrawstateCoreTests: XCTestCase {
         XCTAssertNil(estimator.estimate(for: sample, allowEarlyEstimate: true))
         sample.currentAmps = 1
         XCTAssertEqual(estimator.estimate(for: sample, allowEarlyEstimate: true)?.seconds, 10_800)
+    }
+
+    func testRuntimeRecoversFromBothPowerTransitionsBeforePublicEstimateArrives() {
+        var estimator = RuntimeEstimator()
+        var sample = PowerSample()
+        sample.externalConnected = true
+        sample.isCharging = true
+        sample.batteryFlowWatts = 15
+        sample.systemTimeToFullMinutes = 120
+        let driverTimes = ["AvgTimeToFull": 37, "AvgTimeToEmpty": 225]
+
+        TelemetryValue.applyBatteryTimes(driverTimes, publicExternalState: false, to: &sample)
+        XCTAssertEqual(estimator.estimate(for: sample)?.seconds, 37 * 60)
+
+        sample.externalConnected = false
+        sample.isCharging = false
+        sample.systemTimeToEmptyMinutes = 90
+        TelemetryValue.applyBatteryTimes(driverTimes, publicExternalState: true, to: &sample)
+        XCTAssertNil(estimator.estimate(for: sample, allowEarlyEstimate: true), "Charging flow is stale")
+
+        sample.batteryFlowWatts = -12
+        TelemetryValue.applyBatteryTimes(driverTimes, publicExternalState: false, to: &sample)
+        XCTAssertEqual(estimator.estimate(for: sample)?.seconds, 225 * 60)
+
+        sample.systemTimeToEmptyMinutes = 195
+        TelemetryValue.applyBatteryTimes(driverTimes, publicExternalState: false, to: &sample)
+        XCTAssertEqual(estimator.estimate(for: sample)?.seconds, 195 * 60)
+    }
+
+    func testBatteryTimeRejectsDriverSentinelsAndPausedCharging() {
+        XCTAssertNil(TelemetryValue.batteryTimeMinutes(65535))
+        XCTAssertNil(TelemetryValue.batteryTimeMinutes(0))
+        XCTAssertNil(TelemetryValue.batteryTimeMinutes(-1))
+        var sample = PowerSample()
+        sample.externalConnected = true
+        sample.batteryFlowWatts = 15
+        TelemetryValue.applyBatteryTimes(["AvgTimeToFull": 37], publicExternalState: true, to: &sample)
+        XCTAssertNil(sample.systemTimeToFullMinutes)
     }
 
     func testCalculatedBatteryRuntime() {
