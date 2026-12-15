@@ -16,12 +16,12 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.0.17/Drawstate-1.0.17.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
+<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.0/Drawstate-1.1.0.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.0.17/Drawstate-1.0.17.dmg">DMG · v1.0.17 · Apple Silicon and Intel · macOS 14 or later</a></p>
+<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.0/Drawstate-1.1.0.dmg">DMG · v1.1.0 · Apple Silicon and Intel · macOS 14 or later</a></p>
 
-<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.0.17">Release notes</a></p>
+<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.0">Release notes</a></p>
 
 ## Screenshots
 
