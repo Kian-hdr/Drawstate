@@ -12,6 +12,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var menuBatteryImageWidth: CGFloat?
     private let runtimeLoadingDots = RuntimeLoadingDots()
     private var statusTitle: String?
+    private var hasLoadingTextSpacer = false
     private let popover = NSPopover()
     private var popoverHost: NSHostingController<DrawstatePanel>?
     private var welcomeWindow: NSWindow?
@@ -119,7 +120,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: button)
             .merge(with: NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: button))
             .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updatePopoverAnchor() }
+            .sink { [weak self] _ in self?.updateStatusItemGeometry() }
             .store(in: &cancellables)
         popover.behavior = .transient
         popover.animates = true
@@ -152,8 +153,12 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         }
     }
 
-    private func updatePopoverAnchor() {
-        guard popover.isShown, let button = menuBarButton else { return }
+    private func updateStatusItemGeometry() {
+        guard let button = menuBarButton else { return }
+        if !runtimeLoadingDots.isHidden {
+            runtimeLoadingDots.position(in: button, groupedWithBattery: menuBatteryImageWidth != nil)
+        }
+        guard popover.isShown else { return }
         // Let AppKit place the window and arrow together, including at screen edges.
         let anchor = DrawstatePopoverAnchor.rect(for: button, batteryWidth: menuBatteryImageWidth)
         if popover.positioningRect != anchor { popover.positioningRect = anchor }
@@ -213,7 +218,8 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             }
             if let battery = button.image {
                 menuBatteryImageWidth = battery.size.width
-                button.image = DrawstateMenuIconFactory.addingPowerStatus(powerStatus, to: battery)
+                let powerImage = DrawstateMenuIconFactory.addingPowerStatus(powerStatus, to: battery)
+                button.image = showsLoading ? RuntimeLoadingDots.reservingSpace(beside: powerImage) : powerImage
             }
         } else if showsPause {
             button.image = DrawstateMenuIconFactory.powerStatusSymbol(.paused)
@@ -222,10 +228,12 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             button.image = nil
         }
         let title = parts.joined(separator: " ")
-        if statusTitle != title || runtimeLoadingDots.isHidden == showsLoading {
+        let needsLoadingTextSpacer = showsLoading && menuBatteryImageWidth == nil
+        if statusTitle != title || hasLoadingTextSpacer != needsLoadingTextSpacer {
             statusTitle = title
+            hasLoadingTextSpacer = needsLoadingTextSpacer
             button.title = title
-            if showsLoading {
+            if needsLoadingTextSpacer {
                 button.attributedTitle = RuntimeLoadingDots.reservingSpace(in: button.attributedTitle)
             } else if let runtimeText, let font = button.font {
                 button.attributedTitle = DrawstateMenuRuntimeTypography.style(
@@ -236,7 +244,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         runtimeLoadingDots.setLoading(showsLoading)
         let imagePosition: NSControl.ImagePosition = button.image == nil
             ? .noImage
-            : (title.isEmpty && !showsLoading ? .imageOnly : .imageLeading)
+            : (title.isEmpty ? .imageOnly : .imageLeading)
         if button.imagePosition != imagePosition { button.imagePosition = imagePosition }
         var accessibleParts = ["Drawstate", powerStatus.description]
         if shouldEmbed { accessibleParts.append(PowerFormatting.percent(monitor.sample.batteryPercent)) }
@@ -245,7 +253,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         button.toolTip = accessibleParts.joined(separator: ", ")
         button.setAccessibilityLabel(button.toolTip)
         // Status-item width is laid out by macOS after its image/title changes.
-        DispatchQueue.main.async { [weak self] in self?.updatePopoverAnchor() }
+        DispatchQueue.main.async { [weak self] in self?.updateStatusItemGeometry() }
     }
 
     private var fallbackSymbol: String {

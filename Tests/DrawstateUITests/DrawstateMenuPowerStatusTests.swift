@@ -60,11 +60,47 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
             dots.install(in: button)
             dots.setLoading(true, reduceMotion: false)
             button.setFrameSize(NSSize(width: cell.cellSize.width, height: 24))
-            button.layoutSubtreeIfNeeded()
+            dots.position(in: button, groupedWithBattery: false)
             XCTAssertTrue(button.bounds.contains(dots.frame))
             XCTAssertEqual(dots.frame.width, 18)
             XCTAssertEqual(dots.frame.midY, button.bounds.midY)
             XCTAssertNil(dots.hitTest(NSPoint(x: 7, y: 4)))
+        }
+    }
+
+    func testRuntimeLoadingDotsStayBesideThePowerImageAsMenuTextChanges() async throws {
+        try await MainActor.run {
+            _ = NSApplication.shared
+            let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
+            defer { NSStatusBar.system.removeStatusItem(item) }
+            let button = try XCTUnwrap(item.button)
+            let cell = try XCTUnwrap(button.cell)
+            let dots = RuntimeLoadingDots()
+            dots.install(in: button)
+            let battery = DrawstateMenuIconFactory.batteryPercentageImage(75)
+            for status in [DrawstateMenuPowerStatus.battery, .charging] {
+                let powerImage = DrawstateMenuIconFactory.addingPowerStatus(status, to: battery)
+                button.image = RuntimeLoadingDots.reservingSpace(beside: powerImage)
+                for title in ["", "−8W", "+102 W"] {
+                    button.title = title
+                    button.imagePosition = title.isEmpty ? .imageOnly : .imageLeading
+                    button.setFrameSize(NSSize(width: cell.cellSize.width + 12, height: 24))
+                    dots.position(in: button, groupedWithBattery: true)
+
+                    let imageRect = cell.imageRect(forBounds: button.bounds)
+                    let iconScale = imageRect.width / (powerImage.size.width + RuntimeLoadingDots.size.width)
+                    XCTAssertEqual(dots.frame.midX, imageRect.minX + (powerImage.size.width + 9) * iconScale,
+                                   accuracy: 0.01)
+                    XCTAssertEqual(dots.frame.midY, imageRect.midY, accuracy: 0.01)
+                    XCTAssertTrue(button.bounds.contains(dots.frame))
+                    if !title.isEmpty {
+                        XCTAssertLessThanOrEqual(dots.frame.maxX, cell.titleRect(forBounds: button.bounds).minX + 0.5)
+                    }
+
+                    let anchor = DrawstatePopoverAnchor.rect(for: button, batteryWidth: battery.size.width)
+                    XCTAssertEqual(anchor.width, battery.size.width * iconScale, accuracy: 0.01)
+                }
+            }
         }
     }
 

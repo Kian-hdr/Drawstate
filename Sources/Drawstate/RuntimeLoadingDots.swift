@@ -48,14 +48,21 @@ final class RuntimeLoadingDots: NSView {
     func install(in button: NSStatusBarButton) {
         isHidden = true
         setAccessibilityElement(false)
-        translatesAutoresizingMaskIntoConstraints = false
         button.addSubview(self)
-        NSLayoutConstraint.activate([
-            widthAnchor.constraint(equalToConstant: Self.size.width),
-            heightAnchor.constraint(equalToConstant: Self.size.height),
-            centerYAnchor.constraint(equalTo: button.centerYAnchor),
-            trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: -6)
-        ])
+    }
+
+    func position(in button: NSButton, groupedWithBattery: Bool) {
+        let center: CGPoint
+        if groupedWithBattery, let image = button.image,
+           let imageRect = button.cell?.imageRect(forBounds: button.bounds), !imageRect.isEmpty {
+            let iconScale = imageRect.width / image.size.width
+            center = CGPoint(x: imageRect.maxX - Self.size.width * iconScale / 2, y: imageRect.midY)
+        } else {
+            center = CGPoint(x: button.bounds.maxX - 6 - Self.size.width / 2, y: button.bounds.midY)
+        }
+        let newFrame = NSRect(x: center.x - Self.size.width / 2, y: center.y - Self.size.height / 2,
+                              width: Self.size.width, height: Self.size.height)
+        if frame != newFrame { frame = newFrame }
     }
 
     func setLoading(_ loading: Bool, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
@@ -87,6 +94,17 @@ final class RuntimeLoadingDots: NSView {
             for dot in dots { dot.backgroundColor = color }
             CATransaction.commit()
         }
+    }
+
+    static func reservingSpace(beside image: NSImage) -> NSImage {
+        let size = NSSize(width: image.size.width + Self.size.width, height: image.size.height)
+        let paddedImage = NSImage(size: size, flipped: false) { _ in
+            image.draw(in: NSRect(origin: .zero, size: image.size))
+            return true
+        }
+        paddedImage.isTemplate = image.isTemplate
+        paddedImage.accessibilityDescription = image.accessibilityDescription
+        return paddedImage
     }
 
     static func reservingSpace(in title: NSAttributedString) -> NSAttributedString {
