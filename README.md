@@ -26,7 +26,7 @@
 ## Screenshots
 
 <p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, connected port power readings, and the charge-limit slider"></p>
-<p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate’s standalone Settings window with Menu Bar, Details, General, and About tabs"></p>
+<p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate Settings About pane with the app icon, version, edition, and credits"></p>
 
 Overview uses sample telemetry.
 
