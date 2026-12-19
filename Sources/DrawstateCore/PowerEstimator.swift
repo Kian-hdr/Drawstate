@@ -129,3 +129,16 @@ public struct RuntimeEstimator {
             : sorted[middle]
     }
 }
+
+/// Power changes briefly need faster sampling while the battery driver catches up.
+public enum RuntimeRetryPolicy {
+    public static func interval(elapsed: TimeInterval, isPowerTransition: Bool) -> TimeInterval? {
+        guard elapsed >= 0 else { return nil }
+        if isPowerTransition {
+            if elapsed < 2 { return 0.10 }
+            if elapsed < 12 { return 0.25 }
+            return nil
+        }
+        return elapsed < 4 ? 0.25 : nil
+    }
+}

@@ -60,6 +60,24 @@ public enum TelemetryValue {
         return minutes
     }
 
+    static func applyBatteryCapacity(_ properties: [String: Any], to sample: inout PowerSample) {
+        // Some AppleSmartBattery drivers expose raw mAh values only in BatteryData.
+        let batteryData = properties["BatteryData"] as? [String: Any] ?? [:]
+        func currentCapacity(_ value: Any?) -> Double? {
+            guard let value = signedInt64(value), value >= 0 else { return nil }
+            return Double(value)
+        }
+        sample.rawCurrentCapacityMAh = currentCapacity(properties["AppleRawCurrentCapacity"])
+            ?? currentCapacity(batteryData["AppleRawCurrentCapacity"])
+        sample.rawMaxCapacityMAh = positiveDouble(properties["AppleRawMaxCapacity"])
+            ?? positiveDouble(batteryData["AppleRawMaxCapacity"])
+        if let maximum = sample.rawMaxCapacityMAh,
+           let design = positiveDouble(properties["DesignCapacity"])
+                ?? positiveDouble(batteryData["DesignCapacity"]) {
+            sample.healthPercent = min(100, max(0, maximum / design * 100))
+        }
+    }
+
     static func applyBatteryTimes(
         _ properties: [String: Any], publicExternalState: Bool, to sample: inout PowerSample
     ) {
@@ -68,14 +86,17 @@ public enum TelemetryValue {
             sample.systemTimeToFullMinutes = nil
             sample.systemTimeToEmptyMinutes = nil
         }
+        let batteryData = properties["BatteryData"] as? [String: Any] ?? [:]
         let watts = sample.batteryFlowWatts ?? 0
         let amps = sample.currentAmps ?? 0
         if sample.externalConnected, sample.isCharging, (watts >= 0.5 || amps > 0) {
             sample.systemTimeToFullMinutes = sample.systemTimeToFullMinutes
                 ?? batteryTimeMinutes(properties["AvgTimeToFull"])
+                ?? batteryTimeMinutes(batteryData["AvgTimeToFull"])
         } else if !sample.externalConnected, (watts <= -0.5 || amps < 0) {
             sample.systemTimeToEmptyMinutes = sample.systemTimeToEmptyMinutes
                 ?? batteryTimeMinutes(properties["AvgTimeToEmpty"])
+                ?? batteryTimeMinutes(batteryData["AvgTimeToEmpty"])
         }
     }
 
@@ -173,14 +194,8 @@ public struct PowerTelemetryReader {
             sample.currentAmps = Double(currentMA) / 1_000.0
         }
 
-        sample.rawCurrentCapacityMAh = TelemetryValue.positiveDouble(properties["AppleRawCurrentCapacity"])
-        sample.rawMaxCapacityMAh = TelemetryValue.positiveDouble(properties["AppleRawMaxCapacity"])
+        TelemetryValue.applyBatteryCapacity(properties, to: &sample)
         sample.cycleCount = TelemetryValue.signedInt64(properties["CycleCount"]).map(Int.init)
-
-        if let currentMax = sample.rawMaxCapacityMAh,
-           let design = TelemetryValue.positiveDouble(properties["DesignCapacity"]) {
-            sample.healthPercent = min(100, max(0, currentMax / design * 100))
-        }
 
         if let telemetry = properties["PowerTelemetryData"] as? [String: Any] {
             sample.systemLoadWatts = nonnegative(TelemetryValue.telemetryWatts(telemetry, key: "SystemLoad"))
@@ -205,6 +220,7 @@ public struct PowerTelemetryReader {
 #if !APP_STORE
         let portConnections = PowerPortConnections.read()
         sample.usbPower.connectedPorts = portConnections.connected
+        sample.usbPower.externalPowerConnected = sample.externalConnected
         sample.usbPower.inputs = portConnections.inputPower(
             external: sample.externalConnected,
             telemetry: properties["PowerTelemetryData"] as? [String: Any] ?? [:]

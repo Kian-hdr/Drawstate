@@ -152,6 +152,8 @@ final class PowerMonitor: ObservableObject {
         newSample.usbPower = usbPowerFreshness.update(newSample.usbPower, now: newSample.timestamp)
         if let previousExternalState, previousExternalState != newSample.externalConnected {
             powerTransitionAt = newSample.timestamp
+            runtimeRetryTimer?.invalidate()
+            runtimeRetryTimer = nil
             wattSmoother.reset()
             runtimeSmoother.reset()
             estimator.reset()
@@ -183,7 +185,10 @@ final class PowerMonitor: ObservableObject {
         let retrySince = powerTransitionAt ?? missingRuntimeSince
         guard (runtime == nil || missingRuntimeSince != nil),
               let retrySince,
-              sample.timestamp.timeIntervalSince(retrySince) < 4,
+              let interval = RuntimeRetryPolicy.interval(
+                elapsed: sample.timestamp.timeIntervalSince(retrySince),
+                isPowerTransition: powerTransitionAt != nil
+              ),
               sample.state != .full
         else {
             runtimeRetryTimer?.invalidate()
@@ -192,7 +197,7 @@ final class PowerMonitor: ObservableObject {
             return
         }
         guard runtimeRetryTimer == nil else { return }
-        let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] timer in
+        let timer = Timer(timeInterval: interval, repeats: false) { [weak self] timer in
             MainActor.assumeIsolated {
                 guard let self, self.runtimeRetryTimer === timer else { return }
                 self.runtimeRetryTimer = nil
@@ -327,9 +332,8 @@ final class PowerMonitor: ObservableObject {
         guard let unmanagedSource = IOPSNotificationCreateRunLoopSource({ context in
             guard let context else { return }
             let monitor = Unmanaged<PowerMonitor>.fromOpaque(context).takeUnretainedValue()
-            Task { @MainActor in
-                monitor.refresh()
-            }
+            // This source is registered on the main run loop. Sample before enqueuing more UI work.
+            MainActor.assumeIsolated { monitor.refresh() }
         }, context) else { return }
 
         let source = unmanagedSource.takeRetainedValue()

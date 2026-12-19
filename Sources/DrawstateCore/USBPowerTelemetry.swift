@@ -22,6 +22,31 @@ public struct USBPowerSnapshot: Equatable, Sendable {
 #if !APP_STORE
     public var inputs: [PortInputPower] = []
     public var connectedPorts: Set<PowerPortIdentity>?
+    public var externalPowerConnected = false
+
+    /// The signed sum is available only when all connected power flows are accounted for.
+    public var netWatts: Double? {
+        guard !hasIdleMagSafe, !hasInvalidEntries,
+              !externalPowerConnected || !inputs.isEmpty,
+              inputs.allSatisfy({ $0.watts.map { $0.isFinite && $0 >= 0 } == true }),
+              ports.allSatisfy({ !$0.isStale && $0.watts.map { $0.isFinite && $0 >= 0 } == true })
+        else { return nil }
+
+        if let connectedPorts {
+            let inputIDs = Set(inputs.map(\.id))
+            let sinkCount = connectedPorts.filter { $0.connector == .usbC && !inputIDs.contains($0) }.count
+            if sinkCount == 0 {
+                guard ports.allSatisfy({ $0.watts == 0 }) else { return nil }
+            } else {
+                guard isAvailable, ports.count == sinkCount else { return nil }
+            }
+        } else {
+            guard isAvailable else { return nil }
+        }
+
+        guard !inputs.isEmpty || !ports.isEmpty else { return nil }
+        return inputs.compactMap(\.watts).reduce(0, +) - ports.compactMap(\.watts).reduce(0, +)
+    }
 
     public var visibleOutputs: [USBPortPower] {
         let measured = ports.filter { !$0.isStale && ($0.watts ?? 0) >= 0.05 }

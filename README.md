@@ -16,16 +16,16 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.0/Drawstate-1.1.0.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
+<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.1/Drawstate-1.1.1.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.0/Drawstate-1.1.0.dmg">DMG · v1.1.0 · Apple Silicon and Intel · macOS 14 or later</a></p>
+<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.1/Drawstate-1.1.1.dmg">DMG · v1.1.1 · Apple Silicon and Intel · macOS 14 or later</a></p>
 
-<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.0">Release notes</a></p>
+<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.1">Release notes</a></p>
 
 ## Screenshots
 
-<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, connected port power readings, and the charge-limit slider"></p>
+<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, net and individual port power readings, and the charge-limit slider"></p>
 <p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate Settings About pane with the app icon, version, edition, and credits"></p>
 
 Overview uses sample telemetry.

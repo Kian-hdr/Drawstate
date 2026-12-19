@@ -133,6 +133,57 @@ final class DrawstateCoreTests: XCTestCase {
         XCTAssertEqual(estimator.estimate(for: sample)?.seconds, 195 * 60)
     }
 
+    func testNestedBatteryCapacityEnablesImmediateEstimatesInBothDirections() {
+        let properties: [String: Any] = [
+            "CurrentCapacity": 50, "MaxCapacity": 100,
+            "BatteryData": ["AppleRawCurrentCapacity": 3000, "AppleRawMaxCapacity": 6000, "DesignCapacity": 6250]
+        ]
+        var sample = PowerSample()
+        sample.voltageVolts = 12
+        sample.currentAmps = -1
+        TelemetryValue.applyBatteryCapacity(properties, to: &sample)
+        XCTAssertEqual(sample.rawCurrentCapacityMAh, 3000)
+        XCTAssertEqual(sample.rawMaxCapacityMAh, 6000)
+        XCTAssertEqual(sample.healthPercent, 96)
+        var estimator = RuntimeEstimator()
+        XCTAssertEqual(estimator.estimate(for: sample, allowEarlyEstimate: true), .init(seconds: 10_800, source: .early))
+
+        sample.externalConnected = true
+        sample.isCharging = true
+        sample.batteryFlowWatts = -12 // Previous power mode is still present in averaged telemetry.
+        sample.currentAmps = 2
+        XCTAssertEqual(estimator.estimate(for: sample, allowEarlyEstimate: true), .init(seconds: 5400, source: .early))
+
+        sample.externalConnected = false
+        sample.isCharging = false
+        sample.batteryFlowWatts = 24
+        sample.currentAmps = -2
+        XCTAssertEqual(estimator.estimate(for: sample, allowEarlyEstimate: true), .init(seconds: 5400, source: .early))
+    }
+
+    func testCapacityPrefersTopLevelAndDoesNotUsePercentageAsMAh() {
+        var sample = PowerSample()
+        TelemetryValue.applyBatteryCapacity(["CurrentCapacity": 50, "MaxCapacity": 100], to: &sample)
+        XCTAssertNil(sample.rawCurrentCapacityMAh)
+        XCTAssertNil(sample.rawMaxCapacityMAh)
+        TelemetryValue.applyBatteryCapacity([
+            "AppleRawCurrentCapacity": 0, "AppleRawMaxCapacity": 6000,
+            "BatteryData": ["AppleRawCurrentCapacity": 3000, "AppleRawMaxCapacity": 5000]
+        ], to: &sample)
+        XCTAssertEqual(sample.rawCurrentCapacityMAh, 0)
+        XCTAssertEqual(sample.rawMaxCapacityMAh, 6000)
+    }
+
+    func testPowerTransitionRetriesAreFastAndBounded() {
+        XCTAssertEqual(RuntimeRetryPolicy.interval(elapsed: 0, isPowerTransition: true), 0.10)
+        XCTAssertEqual(RuntimeRetryPolicy.interval(elapsed: 1.9, isPowerTransition: true), 0.10)
+        XCTAssertEqual(RuntimeRetryPolicy.interval(elapsed: 2, isPowerTransition: true), 0.25)
+        XCTAssertEqual(RuntimeRetryPolicy.interval(elapsed: 10, isPowerTransition: true), 0.25)
+        XCTAssertNil(RuntimeRetryPolicy.interval(elapsed: 12, isPowerTransition: true))
+        XCTAssertEqual(RuntimeRetryPolicy.interval(elapsed: 0, isPowerTransition: false), 0.25)
+        XCTAssertNil(RuntimeRetryPolicy.interval(elapsed: 4, isPowerTransition: false))
+    }
+
     func testBatteryTimeRejectsDriverSentinelsAndPausedCharging() {
         XCTAssertNil(TelemetryValue.batteryTimeMinutes(65535))
         XCTAssertNil(TelemetryValue.batteryTimeMinutes(0))

@@ -2,6 +2,12 @@
 
 All notable changes will be documented here.
 
+## 1.1.1 - 2026-12-19
+
+- Show one signed net power value in the Ports header, with individual port readings below.
+- Recover time estimates sooner after connecting or disconnecting power using current battery-driver capacity data and faster, bounded transition retries.
+- Use Apple’s standard System Dark icon background while preserving the gauge, lightning bolt, and battery artwork.
+
 ## 1.1.0 - 2026-12-15
 
 - Show three animated loading dots beside the battery while Drawstate waits for a runtime estimate.

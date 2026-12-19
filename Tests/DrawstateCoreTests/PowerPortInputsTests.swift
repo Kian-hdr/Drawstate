@@ -33,6 +33,50 @@ final class PowerPortInputsTests: XCTestCase {
         XCTAssertFalse(snapshot.hasIdleMagSafe)
     }
 
+    func testNetPowerUsesFullMeasurementPrecisionAndBothDirections() throws {
+        let input = PowerPortConnections(
+            transports: [port(1), port(2)], sources: [selected(port(1))]
+        )
+        var snapshot = USBPowerParser.parse([["PortIndex": 2, "Watts": 500]])
+        snapshot.connectedPorts = input.connected
+        snapshot.inputs = input.inputPower(external: true, telemetry: ["SystemPowerIn": 80_000])
+        snapshot.externalPowerConnected = true
+        XCTAssertEqual(try XCTUnwrap(snapshot.netWatts), 79.5, accuracy: 0.0001)
+        XCTAssertEqual(PowerFormatting.netPortWatts(snapshot.netWatts), "+79.5 W")
+
+        snapshot.inputs = []
+        XCTAssertNil(snapshot.netWatts, "Unattributed external power is not a known net output")
+        snapshot.externalPowerConnected = false
+        snapshot.connectedPorts = [PowerPortIdentity(.usbC, number: 2)]
+        XCTAssertEqual(try XCTUnwrap(snapshot.netWatts), -0.5, accuracy: 0.0001)
+        XCTAssertEqual(PowerFormatting.netPortWatts(snapshot.netWatts), "−0.5 W")
+        snapshot.ports = USBPowerParser.parse([["PortIndex": 2, "Watts": 0]]).ports
+        XCTAssertEqual(snapshot.netWatts, 0)
+        XCTAssertEqual(PowerFormatting.netPortWatts(snapshot.netWatts), "0.0 W")
+        XCTAssertEqual(PowerFormatting.netPortWatts(-0.01), "0.0 W")
+    }
+
+    func testNetPowerShowsInputOnlyAndRejectsIncompleteOrStaleMeasurements() throws {
+        let input = PowerPortConnections(transports: [port(1)], sources: [selected(port(1))])
+        var snapshot = USBPowerSnapshot()
+        snapshot.connectedPorts = input.connected
+        snapshot.inputs = input.inputPower(external: true, telemetry: systemInput)
+        snapshot.externalPowerConnected = true
+        XCTAssertEqual(try XCTUnwrap(snapshot.netWatts), 81.527, accuracy: 0.0001)
+
+        snapshot.connectedPorts?.insert(PowerPortIdentity(.usbC, number: 2))
+        XCTAssertNil(snapshot.netWatts, "Connected unmetered sink")
+        snapshot.ports = USBPowerParser.parse([["PortIndex": 4, "Watts": 476]]).ports
+        snapshot.isAvailable = true
+        XCTAssertEqual(try XCTUnwrap(snapshot.netWatts), 81.051, accuracy: 0.0001)
+        snapshot.ports[0].isStale = true
+        XCTAssertNil(snapshot.netWatts)
+        XCTAssertEqual(PowerFormatting.netPortWatts(snapshot.netWatts), "—")
+        snapshot.ports[0].isStale = false
+        snapshot.hasInvalidEntries = true
+        XCTAssertNil(snapshot.netWatts)
+    }
+
     func testSelectedMagSafeGetsMeasuredInputAndUSBIsStandby() throws {
         let ports = PowerPortConnections(
             transports: [port(1), port(1, kind: 17)],

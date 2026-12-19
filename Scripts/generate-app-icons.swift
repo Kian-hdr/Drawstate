@@ -107,19 +107,20 @@ private func drawIcon(
         panelStroke = NSColor(hex: 0xffffff, alpha: 0.78)
         cellHighlight = NSColor(hex: 0xffffff, alpha: 0.72)
     case .dark:
+        // Match the system-dark gradient compiled by Icon Composer. The production
+        // .icon uses the dynamic system fill; this is its static reference artwork.
         background = NSGradient(colors: [
-            NSColor(hex: 0x17263a),
-            NSColor(hex: 0x0b1626),
-            NSColor(hex: 0x050b14)
+            NSColor(calibratedWhite: 0.192, alpha: 1),
+            NSColor(calibratedWhite: 0.078, alpha: 1)
         ])!
-        enclosureStroke = NSColor(hex: 0x5f7898, alpha: 0.55)
+        enclosureStroke = NSColor(white: 0.35, alpha: 0.55)
         panelFill = NSColor(hex: 0x06101d, alpha: 0.92)
         panelStroke = NSColor(hex: 0x7cecff, alpha: 0.72)
         cellHighlight = NSColor(hex: 0xffffff, alpha: 0.82)
     }
 
     if includeBackground {
-        fill(enclosure, gradient: background, angle: -58)
+        fill(enclosure, gradient: background, angle: appearance == .dark ? -90 : -58)
         enclosure.lineWidth = 7
         enclosureStroke.setStroke()
         enclosure.stroke()

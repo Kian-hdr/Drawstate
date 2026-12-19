@@ -12,12 +12,9 @@ struct USBPowerCard: View {
                 Label("Ports", systemImage: "cable.connector")
                     .font(.headline)
                 Spacer(minLength: 4)
-                if let watts = snapshot.inputs.compactMap(\.watts).first {
-                    directionalWatts(watts, direction: .input)
-                }
-                if !snapshot.visibleOutputs.isEmpty, let watts = snapshot.totalWatts {
-                    directionalWatts(watts, direction: .output)
-                }
+                Text("Net \(PowerFormatting.netPortWatts(snapshot.netWatts))")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .accessibilityLabel(snapshot.netWatts.map { "Net port power, \(PowerFormatting.netPortWatts($0))" } ?? "Net port power unavailable")
             }
 
             if tiles.count > 4 {
@@ -38,7 +35,7 @@ struct USBPowerCard: View {
             }
             .allowsHitTesting(false)
         }
-        .help("Live macOS readings for connected USB-C and MagSafe ports. Output numbers use firmware labels. Input watts are shown when macOS identifies a single active adapter.")
+        .help("Live macOS readings for connected USB-C and MagSafe ports. Output numbers use firmware labels. Input watts are shown when macOS identifies a single active adapter. Net power is input minus output and is unavailable if a connected port is unmetered.")
     }
 
     private struct Tile: Identifiable {

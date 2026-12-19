@@ -87,6 +87,13 @@ public enum PowerFormatting {
         return sign + (compact ? compactWatts(value) : watts(value))
     }
 
+    public static func netPortWatts(_ value: Double?) -> String {
+        guard let value, value.isFinite else { return "—" }
+        let rounded = (value * 10).rounded() / 10
+        let sign = rounded > 0 ? "+" : (rounded < 0 ? "−" : "")
+        return sign + String(format: "%.1f W", abs(rounded))
+    }
+
     public static func runtime(_ estimate: RuntimeEstimate?) -> String {
         guard let estimate, estimate.seconds.isFinite, estimate.seconds >= 60 else {
             return "—"
