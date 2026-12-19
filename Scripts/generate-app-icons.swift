@@ -90,7 +90,6 @@ private func drawIcon(
 
     let enclosure = roundedRect(NSRect(x: 32, y: 32, width: 960, height: 960), radius: 218)
     let background: NSGradient
-    let enclosureStroke: NSColor
     let panelFill: NSColor
     let panelStroke: NSColor
     let cellHighlight: NSColor
@@ -102,7 +101,6 @@ private func drawIcon(
             NSColor(hex: 0xe7f1fb),
             NSColor(hex: 0xd6e6f7)
         ])!
-        enclosureStroke = NSColor(hex: 0xffffff, alpha: 0.9)
         panelFill = NSColor(hex: 0x10233a, alpha: 0.88)
         panelStroke = NSColor(hex: 0xffffff, alpha: 0.78)
         cellHighlight = NSColor(hex: 0xffffff, alpha: 0.72)
@@ -113,7 +111,6 @@ private func drawIcon(
             NSColor(calibratedWhite: 0.192, alpha: 1),
             NSColor(calibratedWhite: 0.078, alpha: 1)
         ])!
-        enclosureStroke = NSColor(white: 0.35, alpha: 0.55)
         panelFill = NSColor(hex: 0x06101d, alpha: 0.92)
         panelStroke = NSColor(hex: 0x7cecff, alpha: 0.72)
         cellHighlight = NSColor(hex: 0xffffff, alpha: 0.82)
@@ -121,14 +118,16 @@ private func drawIcon(
 
     if includeBackground {
         fill(enclosure, gradient: background, angle: appearance == .dark ? -90 : -58)
-        enclosure.lineWidth = 7
-        enclosureStroke.setStroke()
-        enclosure.stroke()
+        if appearance == .light {
+            enclosure.lineWidth = 7
+            NSColor(hex: 0xffffff, alpha: 0.9).setStroke()
+            enclosure.stroke()
 
-        let insetHighlight = roundedRect(NSRect(x: 47, y: 47, width: 930, height: 930), radius: 204)
-        insetHighlight.lineWidth = 2
-        NSColor.white.withAlphaComponent(appearance == .light ? 0.42 : 0.12).setStroke()
-        insetHighlight.stroke()
+            let insetHighlight = roundedRect(NSRect(x: 47, y: 47, width: 930, height: 930), radius: 204)
+            insetHighlight.lineWidth = 2
+            NSColor.white.withAlphaComponent(0.42).setStroke()
+            insetHighlight.stroke()
+        }
     }
 
     let cyan = NSColor(hex: appearance == .light ? 0x00a9ec : 0x00c8ff)
