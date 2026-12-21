@@ -16,23 +16,23 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.1/Drawstate-1.1.1.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
+<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.2/Drawstate-1.1.2.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.1/Drawstate-1.1.1.dmg">DMG · v1.1.1 · Apple Silicon and Intel · macOS 14 or later</a></p>
+<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.2/Drawstate-1.1.2.dmg">DMG · v1.1.2 · Apple Silicon and Intel · macOS 14 or later</a></p>
 
-<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.1">Release notes</a></p>
+<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.2">Release notes</a></p>
 
 ## Screenshots
 
-<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, net and individual port power readings, and the charge-limit slider"></p>
-<p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate Settings About pane with the app icon, version, edition, and credits"></p>
+<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, net and individual port power readings, the charge-limit slider, and the compact Power Details card"></p>
+<p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate Settings About pane with the app icon, version, edition, Check for Updates, and credits"></p>
 
 Overview uses sample telemetry.
 
 Drawstate is a native, open-source macOS menu-bar utility for live power and battery telemetry. It shows how much power your Mac is receiving or consuming, battery percentage, power flow, and estimated time until full or empty.
 
-Created and primarily developed by **Kian Konrad** and released under the [MIT License](LICENSE).
+Created by **Kian Konrad**, the primary developer, and released under the [MIT License](LICENSE).
 
 ## Highlights
 
