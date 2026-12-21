@@ -88,13 +88,19 @@ struct DrawstatePanel: View {
                 Button(action: openSettings) {
                     Label("Settings", systemImage: "gearshape")
                 }
-                .buttonStyle(.plain)
                 Spacer()
-                Button("Quit Drawstate") { NSApplication.shared.terminate(nil) }
-                    .buttonStyle(.plain)
-                    .foregroundStyle(.secondary)
+                Button {
+                    NSApplication.shared.terminate(nil)
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("Quit")
+                        Image(systemName: "power")
+                    }
+                }
+                .accessibilityLabel("Quit Drawstate")
             }
             .font(.callout)
+            .buttonStyle(PopoverFooterButtonStyle())
         }
         .padding(16)
         .frame(width: layout.width)
@@ -143,6 +149,32 @@ struct DrawstatePanel: View {
         case .full: return .mint
         case .paused, .external: return .blue
         case .unavailable: return .red
+        }
+    }
+}
+
+private struct PopoverFooterButtonStyle: ButtonStyle {
+    func makeBody(configuration: Configuration) -> some View {
+        FooterLabel(configuration: configuration)
+    }
+
+    private struct FooterLabel: View {
+        let configuration: ButtonStyleConfiguration
+        @Environment(\.accessibilityReduceMotion) private var reduceMotion
+        @State private var isHovered = false
+
+        var body: some View {
+            configuration.label
+                .foregroundStyle(.primary)
+                .opacity(opacity)
+                .contentShape(Rectangle())
+                .onHover { isHovered = $0 }
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.14), value: isHovered)
+        }
+
+        private var opacity: Double {
+            if configuration.isPressed { return 0.55 }
+            return isHovered ? 1.0 : 0.68
         }
     }
 }
