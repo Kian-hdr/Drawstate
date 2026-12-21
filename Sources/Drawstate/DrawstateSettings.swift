@@ -104,7 +104,7 @@ struct DrawstateSettings: View {
                 Toggle("Battery charge or supply", isOn: $showBatteryFlowCard)
                 Toggle("Runtime estimate", isOn: $showRuntimeCard)
                 Toggle("Battery percentage and health", isOn: $showBatteryCard)
-                Toggle("Voltage, current, adapter and cycles", isOn: $showElectricalDetails)
+                Toggle("Power Details", isOn: $showElectricalDetails)
             }
         }
         .formStyle(.grouped)

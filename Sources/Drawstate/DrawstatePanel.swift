@@ -81,7 +81,7 @@ struct DrawstatePanel: View {
             }
 
             if showElectricalDetails {
-                details
+                PowerDetailsCard(sample: monitor.sample)
             }
 
             HStack {
@@ -116,23 +116,6 @@ struct DrawstatePanel: View {
                 : PowerFormatting.watts(monitor.displayWatts))
                 .font(.system(size: 25, weight: .semibold, design: .rounded))
                 .monospacedDigit()
-        }
-    }
-
-    private var details: some View {
-        Grid(alignment: .leading, horizontalSpacing: 14, verticalSpacing: 6) {
-            detailRow("Voltage", monitor.sample.voltageVolts.map { String(format: "%.2f V", $0) } ?? "—")
-            detailRow("Battery current", monitor.sample.currentAmps.map { String(format: "%+.2f A", $0) } ?? "—")
-            detailRow("Adapter rating", PowerFormatting.watts(monitor.sample.adapterRatedWatts))
-            detailRow("Cycle count", monitor.sample.cycleCount.map(String.init) ?? "—")
-        }
-        .font(.caption)
-    }
-
-    private func detailRow(_ title: String, _ value: String) -> some View {
-        GridRow {
-            Text(title).foregroundStyle(.secondary)
-            Text(value).monospacedDigit()
         }
     }
 
