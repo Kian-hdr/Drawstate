@@ -29,6 +29,9 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         configureStatusItem()
 #if !APP_STORE
         DrawstateUpdater.shared.start()
+        if ProcessInfo.processInfo.arguments.contains("--check-for-updates") {
+            DispatchQueue.main.async { DrawstateUpdater.shared.checkForUpdates() }
+        }
 #endif
         DispatchQueue.main.async { [weak self] in self?.hidePlaceholderWindow() }
         NotificationCenter.default.publisher(for: .drawstateShowWelcome)

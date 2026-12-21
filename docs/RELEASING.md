@@ -49,7 +49,7 @@ Configure these repository secrets before tagging a release:
 
 Drawstate Direct uses Sparkle 2.11.0. The Direct app's pinned EdDSA public key corresponds to the Drawstate-specific private key in the signing Mac's Keychain. Feed and archive signatures are mandatory. The stable feed is hosted on the `updates/stable` branch at `appcast.xml`. Only publish the feed after the corresponding immutable GitHub release assets are available and the upgrade has been qualified. The App Store build excludes Sparkle.
 
-Use the official Sparkle 2.11.0 `generate_appcast` with `--account Drawstate` and the final versioned ZIP. Verify the generated feed and archive signature with `sign_update --verify` and test that tampered bytes are rejected. Preserve the signing key privately; never commit it.
+Use the official Sparkle 2.11.0 `generate_appcast` with `--account Drawstate` and the final versioned ZIP. Verify the generated feed and archive signature with `sign_update --verify` and test that tampered bytes are rejected. Preserve the signing key privately; never commit it. To trigger the installed Direct app’s standard update dialog for QA, open its Settings → General or launch it with `open -n /Applications/Drawstate.app --args --check-for-updates` on a stopped test installation.
 
 ## Review and publication
 
