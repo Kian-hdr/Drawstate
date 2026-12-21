@@ -15,7 +15,7 @@ This procedure prepares an uploadable package. It does not create an App Store r
 An ad-hoc signed sandbox build is sufficient for local code and entitlement validation:
 
 ```sh
-swift test -Xswiftc -DAPP_STORE
+DRAWSTATE_APP_STORE=1 swift test -Xswiftc -DAPP_STORE
 ./Scripts/package-app-store.sh release
 codesign -d --entitlements - build/Drawstate-AppStore.app
 ```

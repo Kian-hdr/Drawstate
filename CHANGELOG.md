@@ -2,6 +2,12 @@
 
 All notable changes will be documented here.
 
+## 1.1.2 - 2026-12-21
+
+- Present battery voltage, current, adapter rating, and cycle count in a compact Power Details card.
+- Simplify Quit with a power symbol and add hover feedback to both footer controls.
+- Add signed updates through Sparkle to Drawstate Direct, with automatic discovery and user-confirmed installation.
+
 ## 1.1.1 - 2026-12-19
 
 - Show one signed net power value in the Ports header, with individual port readings below.

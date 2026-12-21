@@ -40,7 +40,9 @@ Created and primarily developed by **Kian Konrad** and released under the [MIT L
 - Battery percentage inside a level-aware battery icon
 - Time until full or empty with an early estimate from the first usable reading and small hour/minute units in the menu bar
 - Adapter input, Mac load, and battery charge or supply flow
-- Battery health, voltage, current, cycles, and charger capability
+- Compact Power Details card with battery voltage, current, adapter rating, and cycle count
+- Battery percentage and health
+- Signed software update checks in Drawstate Direct
 - Conditional telemetry for compatible USB HID/UPS power banks, including remaining charge, output, and estimates
 - Native Command-drag menu-bar positioning
 - Native adaptive app icon with Default, Dark, and Monochrome appearances
@@ -123,7 +125,7 @@ See [Drawstate editions](docs/EDITIONS.md) for the complete comparison.
 
 ## Privacy
 
-All processing stays on the Mac. Drawstate does not collect or transmit data. Read the full [privacy statement](PRIVACY.md) and bundled privacy manifest.
+Power telemetry stays on the Mac. Drawstate Direct checks GitHub for signed app updates, and users can disable automatic checks in Settings. Read the full [privacy statement](PRIVACY.md) and bundled privacy manifest.
 
 ## Set up with your AI agent
 
@@ -156,7 +158,7 @@ installation, and offers the documented source-build route when needed.
 
 ```sh
 swift test
-swift test -Xswiftc -DAPP_STORE
+DRAWSTATE_APP_STORE=1 swift test -Xswiftc -DAPP_STORE
 ./Scripts/validate-editions.sh
 codesign --verify --deep --strict --verbose=2 build/Drawstate.app
 ```

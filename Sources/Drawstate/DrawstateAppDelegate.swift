@@ -27,6 +27,9 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             catch { NSLog("Drawstate login item could not be enabled: %@", error.localizedDescription) }
         }
         configureStatusItem()
+#if !APP_STORE
+        DrawstateUpdater.shared.start()
+#endif
         DispatchQueue.main.async { [weak self] in self?.hidePlaceholderWindow() }
         NotificationCenter.default.publisher(for: .drawstateShowWelcome)
             .receive(on: RunLoop.main)

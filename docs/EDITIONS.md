@@ -6,6 +6,7 @@ Drawstate is maintained as two separately packaged editions from one source tree
 | --- | --- | --- |
 | Distribution | GitHub Releases and Homebrew | Mac App Store after approval |
 | App Sandbox | No | Yes |
+| Updates | Signed Sparkle appcast, user-confirmed installation, or Homebrew | Mac App Store |
 | Battery percentage, voltage, current, and time estimates | Yes | Yes, hardware-dependent |
 | Charger capability | Yes | Yes, when IOPowerSources reports it |
 | Detailed AppleSmartBattery and power-controller telemetry | Yes, hardware-dependent | Yes, read-only and hardware-dependent |
@@ -18,12 +19,13 @@ Drawstate is maintained as two separately packaged editions from one source tree
 
 ## Compile-time boundary
 
-The Mac App Store build passes `-DAPP_STORE` to Swift. Both editions use the same read-only IOKit telemetry so Drawstate's core live-wattage experience remains intact. Code under `#if !APP_STORE` excludes:
+The Mac App Store build sets `DRAWSTATE_APP_STORE=1` for SwiftPM and passes `-DAPP_STORE` to Swift. The package excludes the Sparkle dependency and the packaged app has no updater framework or feed. Both editions use the same read-only IOKit telemetry so Drawstate's core live-wattage experience remains intact. Code under `#if !APP_STORE` excludes:
 
 - `ChargeLimitController` and all experimental control UI
 - `ChargeLimitBridge.swift`
 - `pmset` process execution and charge-limit parsing at runtime
 - Direct's legacy LaunchAgent migration and `launchctl` process execution
+- Sparkle update controller and update controls
 
 The App Store app keeps a compact, read-only Battery Settings card and an **Open Battery Settings** shortcut. It does not promote or install the separate Direct edition inside the app. Settings includes an accessible Privacy Policy link.
 

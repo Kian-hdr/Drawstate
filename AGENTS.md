@@ -8,7 +8,7 @@ User instructions and higher-priority system instructions override this document
 
 Drawstate is a native, local-only macOS menu bar utility that reports live power and battery telemetry. It must:
 
-- Run without administrator privileges, a privileged helper, `powermetrics`, cloud services, or analytics.
+- Run without administrator privileges, a privileged helper, `powermetrics`, cloud services, or analytics. Direct may check GitHub for signed software updates without sending power telemetry.
 - Remain a menu-bar-only app with no Dock icon (`LSUIElement` is true).
 - Show compact, user-configurable menu information for battery percentage, signed wattage, and runtime.
 - Open a live details popover when its menu-bar control is clicked.
@@ -135,7 +135,7 @@ Run commands from this repository root.
 
 ```bash
 swift test
-swift test -Xswiftc -DAPP_STORE
+DRAWSTATE_APP_STORE=1 swift test -Xswiftc -DAPP_STORE
 ./Scripts/validate-editions.sh
 ./Scripts/package-app.sh release direct
 ./Scripts/package-app.sh release app-store

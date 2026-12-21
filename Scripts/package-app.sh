@@ -39,7 +39,10 @@ trap 'rm -rf "$staging_root" "$scratch_root"' EXIT
 sdk_path=$(xcrun --sdk macosx --show-sdk-path)
 build_arguments=(--package-path "$project_dir" --build-system native --sdk "$sdk_path" -c "$configuration")
 if [[ "$edition" == "app-store" ]]; then
+  export DRAWSTATE_APP_STORE=1
   build_arguments+=(-Xswiftc -DAPP_STORE)
+else
+  export DRAWSTATE_APP_STORE=0
 fi
 architectures=($(uname -m))
 if [[ "$configuration" == "release" ]]; then
@@ -62,6 +65,17 @@ if (( ${#binaries} == 1 )); then
   cp "${binaries[1]}" "$app_dir/Contents/MacOS/Drawstate"
 else
   xcrun lipo -create "${binaries[@]}" -output "$app_dir/Contents/MacOS/Drawstate"
+fi
+if [[ "$edition" == "direct" ]]; then
+  # SwiftPM links Sparkle but does not embed dynamic frameworks in standalone app bundles.
+  framework=$(find "$scratch_root/${architectures[1]}/artifacts" -type d -name Sparkle.framework -print -quit)
+  [[ -n "$framework" && -d "$framework/Versions/B" ]] || { echo "Sparkle framework missing" >&2; exit 1; }
+  sparkle="$app_dir/Contents/Frameworks/Sparkle.framework"
+  mkdir -p "$app_dir/Contents/Frameworks"
+  ditto --norsrc --noextattr "$framework" "$sparkle"
+  # Direct is not sandboxed and does not use Sparkle's optional XPC services.
+  rm -rf "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
+  cp "$project_dir/Resources/Sparkle-LICENSE.txt" "$app_dir/Contents/Resources/Sparkle-LICENSE.txt"
 fi
 if [[ "$edition" == "direct" ]]; then
   cp "$project_dir/Resources/ChargeLimitBridge.swift" "$app_dir/Contents/Resources/ChargeLimitBridge.swift"
@@ -107,19 +121,20 @@ done
 cp "$project_dir/Resources/PrivacyInfo.xcprivacy" "$app_dir/Contents/Resources/PrivacyInfo.xcprivacy"
 cp "$project_dir/LICENSE" "$app_dir/Contents/Resources/LICENSE.txt"
 xattr -cr "$app_dir"
-if [[ "$signing_identity" == "-" ]]; then
-  if [[ -n "$entitlements" ]]; then
-    codesign --force --deep --entitlements "$entitlements" --sign - "$app_dir"
-  else
-    codesign --force --deep --sign - "$app_dir"
-  fi
-else
-  signing_arguments=(--force --deep --options runtime --timestamp --sign "$signing_identity")
-  if [[ -n "$entitlements" ]]; then
-    signing_arguments+=(--entitlements "$entitlements")
-  fi
-  codesign "${signing_arguments[@]}" "$app_dir"
+signing_arguments=(--force --sign "$signing_identity")
+if [[ "$signing_identity" != "-" ]]; then
+  signing_arguments+=(--options runtime --timestamp)
 fi
+if [[ "$edition" == "direct" ]]; then
+  # Sign embedded Sparkle code from the inside out before signing the app.
+  codesign "${signing_arguments[@]}" "$sparkle/Versions/B/Autoupdate"
+  codesign "${signing_arguments[@]}" "$sparkle/Versions/B/Updater.app"
+  codesign "${signing_arguments[@]}" "$sparkle"
+fi
+if [[ -n "$entitlements" ]]; then
+  signing_arguments+=(--entitlements "$entitlements")
+fi
+codesign "${signing_arguments[@]}" "$app_dir"
 
 codesign --verify --deep --strict --verbose=2 "$app_dir"
 file "$app_dir/Contents/MacOS/Drawstate"

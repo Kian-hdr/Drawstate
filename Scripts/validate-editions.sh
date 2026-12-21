@@ -6,7 +6,7 @@ validation_root=$(mktemp -d /private/tmp/drawstate-editions.XXXXXX)
 trap 'rm -rf "$validation_root"' EXIT
 
 swift test --package-path "$project_dir" --scratch-path "$validation_root/test-direct"
-swift test --package-path "$project_dir" --scratch-path "$validation_root/test-store" -Xswiftc -DAPP_STORE
+DRAWSTATE_APP_STORE=1 swift test --package-path "$project_dir" --scratch-path "$validation_root/test-store" -Xswiftc -DAPP_STORE
 
 DRAWSTATE_OUTPUT_DIR="$validation_root/direct" \
   "$project_dir/Scripts/package-app.sh" release direct
@@ -29,6 +29,12 @@ for key in CFBundleShortVersionString CFBundleVersion; do
     "$(/usr/libexec/PlistBuddy -c "Print :$key" "$project_dir/Resources/Info-AppStore.plist")" ]]
 done
 [[ -f "$direct_app/Contents/Resources/ChargeLimitBridge.swift" ]]
+[[ -d "$direct_app/Contents/Frameworks/Sparkle.framework" ]]
+[[ ! -e "$store_app/Contents/Frameworks/Sparkle.framework" ]]
+if otool -L "$store_app/Contents/MacOS/Drawstate" | grep -q Sparkle; then
+  echo "App Store binary links Sparkle" >&2
+  exit 1
+fi
 [[ ! -e "$store_app/Contents/Resources/ChargeLimitBridge.swift" ]]
 
 store_entitlements=$(codesign -d --entitlements - "$store_app" 2>&1)

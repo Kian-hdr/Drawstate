@@ -23,6 +23,7 @@ struct DrawstateSettings: View {
     @AppStorage("showBatterySettingsCard") private var showBatterySettingsCard = true
 #if !APP_STORE
     @AppStorage("experimentalChargeLimitControl") private var experimentalChargeLimitControl = false
+    @ObservedObject private var updater = DrawstateUpdater.shared
 #endif
 
     private enum Pane {
@@ -131,13 +132,24 @@ struct DrawstateSettings: View {
                         LaunchAtLoginManager.openSystemSettings()
                     }
                 }
-                Text("Drawstate reads local power telemetry only. It does not use administrator access, networking, analytics, or powermetrics.")
+                Text("Drawstate reads local power telemetry only. It does not use administrator access, analytics, or powermetrics.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
                 Link("Privacy Policy", destination: URL(string: "https://github.com/Kian-hdr/Drawstate/blob/main/PRIVACY.md")!)
             }
 
 #if !APP_STORE
+            if updater.isAvailable {
+                Section("Software Updates") {
+                    Toggle("Automatically check for updates", isOn: Binding(
+                        get: { updater.automaticallyChecksForUpdates },
+                        set: { updater.setAutomaticChecks($0) }
+                    ))
+                    Button("Check for Updates…") { updater.checkForUpdates() }
+                        .disabled(!updater.canCheckForUpdates)
+                }
+            }
+
             Section("Drawstate Direct") {
                 Toggle("Allow charge-limit changes", isOn: $experimentalChargeLimitControl)
                 Text("This optional control uses an undocumented macOS Smart Charge service. It may stop working after a macOS update. Drawstate always verifies a requested change and remains usable if macOS rejects it.")
@@ -156,6 +168,12 @@ struct DrawstateSettings: View {
                 LabeledContent("Edition", value: editionName)
                 LabeledContent("Creator", value: DrawstateCredits.creator)
                 LabeledContent("License", value: "MIT License")
+#if !APP_STORE
+                if updater.isAvailable {
+                    Button("Check for Updates…") { updater.checkForUpdates() }
+                        .disabled(!updater.canCheckForUpdates)
+                }
+#endif
                 Button("Show Welcome Window…") {
                     NotificationCenter.default.post(name: .drawstateShowWelcome, object: nil)
                 }
