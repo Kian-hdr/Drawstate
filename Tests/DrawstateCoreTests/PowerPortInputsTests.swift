@@ -15,6 +15,17 @@ final class PowerPortInputsTests: XCTestCase {
 
     private let systemInput = ["SystemPowerIn": 81_527, "SystemCurrentIn": 4_343, "SystemVoltageIn": 18_771]
 
+    func testInputDetailsRejectAnElectricalPairThatDoesNotMatchPower() throws {
+        let ports = PowerPortConnections(transports: [port(2)], sources: [selected(port(2))])
+        let input = try XCTUnwrap(ports.inputPower(
+            external: true, telemetry: systemInput,
+            measuredInputWatts: 34, measuredInputVoltage: 20, measuredInputCurrent: 1.4
+        ).first)
+        XCTAssertEqual(input.watts, 34)
+        XCTAssertNil(input.voltage)
+        XCTAssertNil(input.current)
+    }
+
     func testFastMeasuredInputDoesNotMixInconsistentCachedElectricalDetails() {
         let input = PowerPortConnections(transports: [port(1)], sources: [selected(port(1))])
         let fastPower = input.inputPower(external: true, telemetry: systemInput, measuredInputWatts: 25)
@@ -25,6 +36,55 @@ final class PowerPortInputsTests: XCTestCase {
         XCTAssertEqual(compatible.first?.watts, 80)
         XCTAssertEqual(compatible.first?.voltage, 18.771)
         XCTAssertEqual(compatible.first?.current, 4.343)
+    }
+
+    func testFastMeasuredInputShowsActualLiveVoltageAndCurrentWhileRegistryLags() throws {
+        let ports = PowerPortConnections(transports: [port(2), port(1)], sources: [selected(port(2))])
+        let input = ports.inputPower(
+            external: true, telemetry: systemInput,
+            measuredInputWatts: 34.241, measuredInputVoltage: 19.633, measuredInputCurrent: 1.744
+        )
+        let charger = try XCTUnwrap(input.first)
+        XCTAssertEqual(input.count, 1)
+        XCTAssertEqual(charger.id, PowerPortIdentity(.usbC, number: 2))
+        XCTAssertEqual(charger.watts, 34.241)
+        XCTAssertEqual(charger.voltage, 19.633)
+        XCTAssertEqual(charger.current, 1.744)
+        XCTAssertTrue(charger.isSelected)
+    }
+
+    func testInconsistentLiveElectricalPairFallsBackOnlyToCompatibleMeasurements() throws {
+        let ports = PowerPortConnections(transports: [port(2)], sources: [selected(port(2))])
+        let compatibleFallback = try XCTUnwrap(ports.inputPower(
+            external: true, telemetry: systemInput,
+            measuredInputWatts: 80, measuredInputVoltage: 19.6, measuredInputCurrent: 1.5
+        ).first)
+        XCTAssertEqual(compatibleFallback.voltage, 18.771)
+        XCTAssertEqual(compatibleFallback.current, 4.343)
+
+        let incompatible = try XCTUnwrap(ports.inputPower(
+            external: true, telemetry: systemInput,
+            measuredInputWatts: 25, measuredInputVoltage: 19.6, measuredInputCurrent: 4
+        ).first)
+        XCTAssertEqual(incompatible.watts, 25)
+        XCTAssertNil(incompatible.voltage)
+        XCTAssertNil(incompatible.current)
+    }
+
+    func testPartialLiveMeasurementNeverUsesStaleCounterpart() throws {
+        let ports = PowerPortConnections(transports: [port(2)], sources: [selected(port(2))])
+        let input = try XCTUnwrap(ports.inputPower(
+            external: true, telemetry: systemInput,
+            measuredInputWatts: 25, measuredInputVoltage: 19.6
+        ).first)
+        XCTAssertEqual(input.voltage, 19.6)
+        XCTAssertNil(input.current)
+        let displayed = input.withDisplayedMeasurements(watts: 24, voltage: 19.5, current: nil)
+        XCTAssertEqual(displayed.watts, 24)
+        XCTAssertEqual(displayed.voltage, 19.5)
+        XCTAssertNil(displayed.current)
+        XCTAssertEqual(displayed.id, input.id)
+        XCTAssertEqual(displayed.isSelected, input.isSelected)
     }
 
     func testThreeConnectionsDisplayOneInputAndTwoOutputs() throws {

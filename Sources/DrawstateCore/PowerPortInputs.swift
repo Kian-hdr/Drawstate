@@ -30,6 +30,12 @@ public struct PortInputPower: Identifiable, Equatable, Sendable {
     public let voltage: Double?
     public let current: Double?
     public let isSelected: Bool
+
+    /// A presentation copy retains the actual selected connector and leaves the
+    /// raw measurement available to telemetry and estimation.
+    public func withDisplayedMeasurements(watts: Double?, voltage: Double?, current: Double?) -> PortInputPower {
+        PortInputPower(id: id, watts: watts, voltage: voltage, current: current, isSelected: isSelected)
+    }
 }
 
 struct PowerPortConnections {
@@ -52,19 +58,48 @@ struct PowerPortConnections {
         availableInputs = Set(sourcePorts.filter { $0.1 || topology?.contains($0.0) == true }.map(\.0))
     }
 
-    func inputPower(external: Bool, telemetry: [String: Any], measuredInputWatts: Double? = nil) -> [PortInputPower] {
+    func inputPower(
+        external: Bool, telemetry: [String: Any], measuredInputWatts: Double? = nil,
+        measuredInputVoltage: Double? = nil, measuredInputCurrent: Double? = nil
+    ) -> [PortInputPower] {
         guard external else { return [] }
         let winner = selectedInputs.count == 1 ? selectedInputs.first : nil
-        let power = (measuredInputWatts ?? TelemetryValue.adapterInputWatts(telemetry)).flatMap { $0 >= 0.05 ? $0 : nil }
-        let voltage = TelemetryValue.positiveDouble(telemetry["SystemVoltageIn"]).map { $0 / 1000 }
-        let current = TelemetryValue.positiveDouble(telemetry["SystemCurrentIn"]).map { $0 / 1000 }
-        let compatibleDetails: Bool = {
-            guard measuredInputWatts != nil else { return true }
-            guard let power, let voltage, let current else { return false }
-            // Controller voltage/current can be from a different sampling interval.
-            // Do not pair them with a new Direct watt measurement if inconsistent.
-            return abs(voltage * current - power) <= max(0.5, power * 0.2)
-        }()
+        let power = (measuredInputWatts ?? TelemetryValue.adapterInputWatts(telemetry))
+            .flatMap { $0.isFinite && $0 >= 0.05 ? $0 : nil }
+        let controllerVoltage = validVoltage(TelemetryValue.positiveDouble(telemetry["SystemVoltageIn"]).map { $0 / 1000 })
+        let controllerCurrent = validCurrent(TelemetryValue.positiveDouble(telemetry["SystemCurrentIn"]).map { $0 / 1000 })
+        let voltage: Double?
+        let current: Double?
+        if measuredInputWatts == nil {
+            if controllerVoltage != nil, controllerCurrent != nil,
+               !compatible(voltage: controllerVoltage, current: controllerCurrent, power: power) {
+                voltage = nil
+                current = nil
+            } else {
+                voltage = controllerVoltage
+                current = controllerCurrent
+            }
+        } else {
+            let liveVoltage = validVoltage(measuredInputVoltage)
+            let liveCurrent = validCurrent(measuredInputCurrent)
+            if compatible(voltage: liveVoltage, current: liveCurrent, power: power) {
+                // Prefer the independently measured Direct voltage/current from
+                // this polling interval over the slower controller snapshot.
+                voltage = liveVoltage
+                current = liveCurrent
+            } else if compatible(voltage: controllerVoltage, current: controllerCurrent, power: power) {
+                voltage = controllerVoltage
+                current = controllerCurrent
+            } else if (liveVoltage == nil) != (liveCurrent == nil) {
+                // A single real measurement is still useful; never infer its
+                // counterpart or pair it with an old sample.
+                voltage = liveVoltage
+                current = liveCurrent
+            } else {
+                voltage = nil
+                current = nil
+            }
+        }
 
         return availableInputs
             .sorted { ($0.connector.rawValue, $0.number) < ($1.connector.rawValue, $1.number) }
@@ -74,11 +109,26 @@ struct PowerPortConnections {
                 return PortInputPower(
                     id: id,
                     watts: selected ? power : nil,
-                    voltage: selected && power != nil && compatibleDetails ? voltage : nil,
-                    current: selected && power != nil && compatibleDetails ? current : nil,
+                    voltage: selected && power != nil ? voltage : nil,
+                    current: selected && power != nil ? current : nil,
                     isSelected: selected
                 )
             }
+    }
+
+    private func validVoltage(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite && $0 > 0 && $0 <= 55 ? $0 : nil }
+    }
+
+    private func validCurrent(_ value: Double?) -> Double? {
+        value.flatMap { $0.isFinite && $0 >= 0 && $0 <= 10 ? $0 : nil }
+    }
+
+    private func compatible(voltage: Double?, current: Double?, power: Double?) -> Bool {
+        guard let voltage, let current, let power else { return false }
+        // Independently sampled readings can differ briefly at a source or
+        // load transition; an incompatible pair must not masquerade as live.
+        return abs(voltage * current - power) <= max(0.5, power * 0.05)
     }
 
     private static func identity(in properties: [String: Any]) -> PowerPortIdentity? {

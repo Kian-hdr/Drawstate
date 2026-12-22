@@ -513,7 +513,9 @@ public struct PowerTelemetryReader {
             sample.usbPower.externalPowerConnected = sample.externalConnected
             sample.usbPower.inputs = portConnections.inputPower(
                 external: sample.externalConnected, telemetry: controllerTelemetry,
-                measuredInputWatts: measuredInput
+                measuredInputWatts: measuredInput,
+                measuredInputVoltage: direct?.adapterVolts,
+                measuredInputCurrent: direct?.adapterAmps
             )
         }
 #else
