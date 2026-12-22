@@ -3,6 +3,11 @@ import IOKit
 import IOKit.ps
 
 public enum TelemetryValue {
+    // Below this level an awake Mac's active battery draw is not a usable runtime signal.
+    // A connected, idle battery may legitimately report zero or trickle current.
+    static let minimumActiveBatteryWatts = 0.5
+    static let maximumDriverReadingAge: TimeInterval = 130
+
     /// IORegistry occasionally exposes negative signed counters as wrapped UInt64 values.
     public static func signedInt64(_ value: Any?) -> Int64? {
         guard let number = value as? NSNumber else { return nil }
@@ -40,11 +45,101 @@ public enum TelemetryValue {
 
     /// Reads the documented signed IOPowerSources current key, expressed in milliamps.
     public static func publicCurrentAmps(_ dictionary: [String: Any]) -> Double? {
-        guard let milliamps = signedInt64(dictionary["Current"]),
-              abs(Double(milliamps)) < 100_000 else {
-            return nil
-        }
+        currentAmps(dictionary["Current"])
+    }
+
+    private static func currentAmps(_ value: Any?) -> Double? {
+        guard let milliamps = signedInt64(value), abs(Double(milliamps)) < 100_000 else { return nil }
         return Double(milliamps) / 1_000.0
+    }
+
+    static func capacityPercent(current: Any?, maximum: Any?) -> Double? {
+        guard let current = signedInt64(current), current >= 0,
+              let maximum = positiveDouble(maximum) else { return nil }
+        return min(100, Double(current) / maximum * 100)
+    }
+
+    static func batteryReadingTimestamp(_ properties: [String: Any], now: Date) -> Date? {
+        // This hardware field is optional. Ignore non-epoch counters/sentinels, rather
+        // than interpreting them as ancient measurements on another driver.
+        for key in ["UserVisiblePathUpdated", "UpdateTime"] {
+            guard let seconds = positiveDouble(properties[key]), seconds > 946_684_800,
+                  seconds <= now.timeIntervalSince1970 + 5 else { continue }
+            return Date(timeIntervalSince1970: seconds)
+        }
+        return nil
+    }
+
+    static func applyBatteryElectricalMeasurements(
+        _ properties: [String: Any], to sample: inout PowerSample
+    ) {
+        let telemetry = properties["PowerTelemetryData"] as? [String: Any] ?? [:]
+        let batteryData = properties["BatteryData"] as? [String: Any] ?? [:]
+        let publicCurrent = sample.currentAmps
+        let publicPower = sample.batteryFlowWatts
+        let voltageMV = positiveDouble(properties["Voltage"])
+            ?? positiveDouble(properties["AppleRawBatteryVoltage"])
+        sample.voltageVolts = voltageMV.map { $0 / 1_000 } ?? sample.voltageVolts
+
+        // Validate each source before falling back. A present but unusable instant
+        // current must not prevent us from checking the driver's other measurements.
+        let currents = [currentAmps(properties["InstantAmperage"]),
+                        currentAmps(properties["Amperage"]), publicCurrent].compactMap { $0 }
+        let voltage = sample.voltageVolts
+        let direction = sample.externalConnected ? 1.0 : -1.0
+        let activeMode = !sample.externalConnected || sample.isCharging
+        let directionalCurrent = currents.first { current in
+            if let voltage { return current * voltage * direction >= minimumActiveBatteryWatts }
+            return current * direction >= 0.04
+        }
+        // On battery, sign-inconsistent or tiny active currents are often stale just
+        // after unplugging. A measured zero can still be meaningful on external power.
+        sample.currentAmps = activeMode ? directionalCurrent : currents.first
+        if sample.externalConnected, sample.currentAmps == nil {
+            sample.currentAmps = currents.first
+        }
+
+        let instantaneousPower = voltage.flatMap { v in sample.currentAmps.map { $0 * v } }
+        let controllerPower = telemetryWatts(telemetry, key: "BatteryPower")
+        let alternatePower = [instantaneousPower, telemetryWatts(batteryData, key: "BatteryPower"), publicPower]
+        let usableAlternate = alternatePower.compactMap { $0 }.first {
+            $0 * direction >= minimumActiveBatteryWatts
+        }
+        let usableController = controllerPower.flatMap {
+            $0 * direction >= minimumActiveBatteryWatts ? $0 : nil
+        }
+        if activeMode, let usableController, let usableAlternate {
+            // Keep the power controller's measurement when consistent. On an abrupt
+            // change, direction-matched battery electrical data recovers sooner than
+            // an older controller average (observed during source changes).
+            let ratio = abs(usableController / usableAlternate)
+            sample.batteryFlowWatts = (0.5...2).contains(ratio) ? usableController : usableAlternate
+        } else if activeMode {
+            sample.batteryFlowWatts = usableController ?? usableAlternate
+        }
+        if !activeMode || (sample.externalConnected && sample.batteryFlowWatts == nil) {
+            // While connected, a weak adapter can coexist with battery discharge; do
+            // not force a positive battery sign or discard legitimate explicit zero.
+            sample.batteryFlowWatts = controllerPower ?? alternatePower.compactMap { $0 }.first
+        }
+
+        if let load = telemetryWatts(telemetry, key: "SystemLoad"), load >= 0 {
+            sample.systemLoadWatts = load
+        }
+        if sample.externalConnected {
+            sample.adapterContributionWatts = telemetryWatts(telemetry, key: "SystemPowerIn")
+                .flatMap { $0 >= 0 ? $0 : nil }
+            sample.wallInputWatts = estimatedWallWatts(telemetry)
+        } else {
+            sample.adapterContributionWatts = nil
+            sample.wallInputWatts = nil
+            sample.adapterRatedWatts = nil
+            if (sample.systemLoadWatts ?? 0) < minimumActiveBatteryWatts {
+                // The current battery flow is a fallback for unavailable system load,
+                // as no external adapter is supplying the Mac in this power mode.
+                sample.systemLoadWatts = sample.batteryFlowWatts.map(abs)
+            }
+        }
     }
 
     public static func publicBatteryWatts(_ dictionary: [String: Any]) -> Double? {
@@ -88,12 +183,14 @@ public enum TelemetryValue {
         }
         let batteryData = properties["BatteryData"] as? [String: Any] ?? [:]
         let watts = sample.batteryFlowWatts ?? 0
-        let amps = sample.currentAmps ?? 0
-        if sample.externalConnected, sample.isCharging, (watts >= 0.5 || amps > 0) {
+        let instantaneousWatts = sample.voltageVolts.flatMap { v in sample.currentAmps.map { $0 * v } } ?? 0
+        if sample.externalConnected, sample.isCharging,
+           (watts >= minimumActiveBatteryWatts || instantaneousWatts >= minimumActiveBatteryWatts) {
             sample.systemTimeToFullMinutes = sample.systemTimeToFullMinutes
                 ?? batteryTimeMinutes(properties["AvgTimeToFull"])
                 ?? batteryTimeMinutes(batteryData["AvgTimeToFull"])
-        } else if !sample.externalConnected, (watts <= -0.5 || amps < 0) {
+        } else if !sample.externalConnected,
+                  (watts <= -minimumActiveBatteryWatts || instantaneousWatts <= -minimumActiveBatteryWatts) {
             sample.systemTimeToEmptyMinutes = sample.systemTimeToEmptyMinutes
                 ?? batteryTimeMinutes(properties["AvgTimeToEmpty"])
                 ?? batteryTimeMinutes(batteryData["AvgTimeToEmpty"])
@@ -116,32 +213,35 @@ public struct PowerTelemetryReader {
 
     public func read() -> PowerSample {
         var sample = PowerSample()
-        applyPowerSource(to: &sample)
-        applySmartBattery(to: &sample)
+        let hasPublicBattery = applyPowerSource(to: &sample)
+        if !applySmartBattery(to: &sample, hasPublicBattery: hasPublicBattery) {
+            TelemetryValue.applyBatteryElectricalMeasurements([:], to: &sample)
+        }
         sample.state = state(for: sample)
         return sample
     }
 
-    private func applyPowerSource(to sample: inout PowerSample) {
+    private func applyPowerSource(to sample: inout PowerSample) -> Bool {
         guard let snapshot = IOPSCopyPowerSourcesInfo()?.takeRetainedValue(),
               let sources = IOPSCopyPowerSourcesList(snapshot)?.takeRetainedValue() as? [CFTypeRef]
-        else { return }
+        else { return false }
 
+        var hasPublicBattery = false
         for source in sources {
             guard let description = IOPSGetPowerSourceDescription(snapshot, source)?.takeUnretainedValue()
                     as? [String: Any],
                   (description["Type"] as? String) == "InternalBattery"
             else { continue }
 
+            hasPublicBattery = true
             let sourceState = description["Power Source State"] as? String
             sample.externalConnected = sourceState == "AC Power"
             sample.isCharging = (description["Is Charging"] as? NSNumber)?.boolValue ?? false
             sample.fullyCharged = (description["Is Charged"] as? NSNumber)?.boolValue ?? false
 
-            if let current = TelemetryValue.positiveDouble(description["Current Capacity"]),
-               let maximum = TelemetryValue.positiveDouble(description["Max Capacity"]) {
-                sample.batteryPercent = min(100, max(0, current / maximum * 100))
-            }
+            sample.batteryPercent = TelemetryValue.capacityPercent(
+                current: description["Current Capacity"], maximum: description["Max Capacity"]
+            )
             sample.voltageVolts = TelemetryValue.publicVoltageVolts(description)
             sample.currentAmps = TelemetryValue.publicCurrentAmps(description)
             sample.batteryFlowWatts = TelemetryValue.publicBatteryWatts(description)
@@ -159,62 +259,72 @@ public struct PowerTelemetryReader {
             as? [String: Any] {
             sample.adapterRatedWatts = TelemetryValue.positiveDouble(adapter["Watts"])
         }
+        return hasPublicBattery
     }
 
-    private func applySmartBattery(to sample: inout PowerSample) {
+    private func applySmartBattery(to sample: inout PowerSample, hasPublicBattery: Bool) -> Bool {
         let service = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleSmartBattery"))
-        guard service != 0 else { return }
+        guard service != 0 else { return false }
         defer { IOObjectRelease(service) }
 
         var unmanagedProperties: Unmanaged<CFMutableDictionary>?
         guard IORegistryEntryCreateCFProperties(service, &unmanagedProperties, kCFAllocatorDefault, 0) == KERN_SUCCESS,
               let properties = unmanagedProperties?.takeRetainedValue() as? [String: Any]
-        else { return }
+        else { return false }
 
 #if !APP_STORE
         sample.usbPower = USBPowerParser.parse(properties["PowerOutDetails"])
 #endif
 
         let publicExternalState = sample.externalConnected
-        sample.externalConnected = bool(properties["ExternalConnected"]) ?? sample.externalConnected
-        sample.isCharging = bool(properties["IsCharging"]) ?? sample.isCharging
-        sample.fullyCharged = bool(properties["FullyCharged"]) ?? sample.fullyCharged
-
-        if let percent = TelemetryValue.positiveDouble(properties["CurrentCapacity"]) {
-            sample.batteryPercent = min(100, percent)
+        let readingTimestamp = TelemetryValue.batteryReadingTimestamp(properties, now: sample.timestamp)
+        let driverIsStale = readingTimestamp.map {
+            sample.timestamp.timeIntervalSince($0) > TelemetryValue.maximumDriverReadingAge
+        } ?? false
+        let driverExternal = bool(properties["ExternalConnected"])
+        // Either API can briefly lead the other. An older driver snapshot must not
+        // override a current IOPS source transition. Preserve driver-first behavior
+        // when its timestamp is unavailable or it was freshly published.
+        let olderConflictingDriver = hasPublicBattery && driverExternal != nil
+            && driverExternal != publicExternalState
+            && (readingTimestamp.map { sample.timestamp.timeIntervalSince($0) > 2 } ?? false)
+        let useDriver = !driverIsStale && !olderConflictingDriver
+        if useDriver || !hasPublicBattery {
+            sample.externalConnected = driverExternal ?? sample.externalConnected
+            sample.isCharging = bool(properties["IsCharging"]) ?? sample.isCharging
+            sample.fullyCharged = bool(properties["FullyCharged"]) ?? sample.fullyCharged
         }
-
-        let voltageMV = TelemetryValue.positiveDouble(properties["Voltage"])
-            ?? TelemetryValue.positiveDouble(properties["AppleRawBatteryVoltage"])
-        sample.voltageVolts = voltageMV.map { $0 / 1_000.0 } ?? sample.voltageVolts
-
-        if let currentMA = TelemetryValue.signedInt64(properties["InstantAmperage"])
-            ?? TelemetryValue.signedInt64(properties["Amperage"]),
-           abs(Double(currentMA)) < 100_000 {
-            sample.currentAmps = Double(currentMA) / 1_000.0
+        if useDriver || sample.batteryPercent == nil {
+            if let percent = TelemetryValue.capacityPercent(current: properties["CurrentCapacity"],
+                                                           maximum: properties["MaxCapacity"]) {
+                sample.batteryPercent = percent
+            } else if sample.batteryPercent == nil,
+                      let percent = TelemetryValue.signedInt64(properties["CurrentCapacity"]),
+                      (0...100).contains(percent) {
+                sample.batteryPercent = Double(percent)
+            }
         }
-
         TelemetryValue.applyBatteryCapacity(properties, to: &sample)
         sample.cycleCount = TelemetryValue.signedInt64(properties["CycleCount"]).map(Int.init)
 
-        if let telemetry = properties["PowerTelemetryData"] as? [String: Any] {
-            sample.systemLoadWatts = nonnegative(TelemetryValue.telemetryWatts(telemetry, key: "SystemLoad"))
-            sample.adapterContributionWatts = nonnegative(TelemetryValue.telemetryWatts(telemetry, key: "SystemPowerIn"))
-            sample.wallInputWatts = sample.externalConnected
-                ? nonnegative(TelemetryValue.estimatedWallWatts(telemetry))
-                : nil
-            sample.batteryFlowWatts = TelemetryValue.telemetryWatts(telemetry, key: "BatteryPower")
-        }
-
-        if sample.batteryFlowWatts == nil,
-           let voltage = sample.voltageVolts,
-           let current = sample.currentAmps {
-            sample.batteryFlowWatts = voltage * current
-        }
-        TelemetryValue.applyBatteryTimes(properties, publicExternalState: publicExternalState, to: &sample)
-        if sample.systemLoadWatts == nil, !sample.externalConnected,
-           let batteryFlow = sample.batteryFlowWatts, batteryFlow < 0 {
-            sample.systemLoadWatts = abs(batteryFlow)
+        if useDriver {
+            if hasPublicBattery && publicExternalState != sample.externalConnected {
+                sample.currentAmps = nil
+                sample.batteryFlowWatts = nil
+                sample.systemLoadWatts = nil
+                sample.adapterRatedWatts = nil
+            }
+            sample.batteryReadingTimestamp = readingTimestamp
+            TelemetryValue.applyBatteryElectricalMeasurements(properties, to: &sample)
+            TelemetryValue.applyBatteryTimes(properties, publicExternalState: publicExternalState, to: &sample)
+        } else {
+            // Do not restore stale driver current, power or time estimates. IOPS may
+            // still supply its independent public estimate and electrical data.
+            TelemetryValue.applyBatteryElectricalMeasurements([:], to: &sample)
+            if sample.externalConnected != publicExternalState {
+                sample.systemTimeToEmptyMinutes = nil
+                sample.systemTimeToFullMinutes = nil
+            }
         }
 
 #if !APP_STORE
@@ -223,11 +333,14 @@ public struct PowerTelemetryReader {
         sample.usbPower.externalPowerConnected = sample.externalConnected
         sample.usbPower.inputs = portConnections.inputPower(
             external: sample.externalConnected,
-            telemetry: properties["PowerTelemetryData"] as? [String: Any] ?? [:]
+            telemetry: useDriver ? (properties["PowerTelemetryData"] as? [String: Any] ?? [:]) : [:]
         )
 #endif
 
-        sample.adapterRatedWatts = adapterWatts(in: properties) ?? sample.adapterRatedWatts
+        if sample.externalConnected, useDriver {
+            sample.adapterRatedWatts = adapterWatts(in: properties) ?? sample.adapterRatedWatts
+        }
+        return true
     }
 
     private func state(for sample: PowerSample) -> PowerState {
@@ -242,11 +355,6 @@ public struct PowerTelemetryReader {
 
     private func bool(_ value: Any?) -> Bool? {
         (value as? NSNumber)?.boolValue
-    }
-
-    private func nonnegative(_ value: Double?) -> Double? {
-        guard let value, value >= 0 else { return nil }
-        return value
     }
 
     private func adapterWatts(in properties: [String: Any]) -> Double? {

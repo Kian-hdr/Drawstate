@@ -25,8 +25,10 @@ public struct RuntimeEstimate: Equatable, Sendable {
     }
 }
 
-public struct PowerSample: Sendable {
+public struct PowerSample: Equatable, Sendable {
     public var timestamp = Date()
+    /// Timestamp supplied by the battery driver, independent of our polling timestamp.
+    public var batteryReadingTimestamp: Date?
     public var usbPower = USBPowerSnapshot()
     public var state: PowerState = .unavailable
     public var externalConnected = false
