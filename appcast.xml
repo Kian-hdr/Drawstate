@@ -1,0 +1,27 @@
+<?xml version="1.0" standalone="yes"?><!-- sparkle-sign-warning:
+IMPORTANT: This file was signed by Sparkle. Any modifications to this file requires re-signing this file with generate_appcast or sign_update! The signed signature will be embedded at the end of this file.
+--><rss xmlns:sparkle="http://www.andymatuschak.org/xml-namespaces/sparkle" version="2.0">
+    <channel>
+        <title>Drawstate</title>
+        <sparkle:bundleIdentifier>com.kiankonradtajbakhsh.drawstate</sparkle:bundleIdentifier>
+        <item>
+            <title>1.1.2</title>
+            <pubDate>Tue, 22 Dec 2026 16:57:50 +0400</pubDate>
+            <sparkle:version>35</sparkle:version>
+            <sparkle:shortVersionString>1.1.2</sparkle:shortVersionString>
+            <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+            <description sparkle:format="markdown"><![CDATA[### Drawstate 1.1.2
+
+- Faster, more reliable power and USB-C telemetry when adapters are connected or disconnected.
+- Stabilized power readings while preserving responsiveness to meaningful changes.
+- Restored port voltage and current when available, and improved loading indicators and consistent port card sizes.
+- Refined Power Details and footer controls.
+- Added signed in-app update discovery and installation for Direct builds.
+]]></description>
+            <enclosure url="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.2/Drawstate-1.1.2.zip" length="3805171" type="application/octet-stream" sparkle:edSignature="Mg9klN1TKMBoqiji0EsaK4Z2do7xFdW0SSEgnfDG7QjpTG/zNk4RxWeTD4NKgSLr3TLQrQ3xDsKNu+exJKN0BA=="></enclosure>
+        </item>
+    </channel>
+</rss><!-- sparkle-signatures:
+edSignature: QAExs6dB/ewRigKICNpUfLXzfmR6fDUUYZgfz6XO6bFiYdZ6rPQJnASevroAx3h3FBBBJVSJc55KeP2lQlb/Aw==
+length: 1653
+-->
