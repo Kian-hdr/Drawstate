@@ -15,6 +15,18 @@ final class PowerPortInputsTests: XCTestCase {
 
     private let systemInput = ["SystemPowerIn": 81_527, "SystemCurrentIn": 4_343, "SystemVoltageIn": 18_771]
 
+    func testFastMeasuredInputDoesNotMixInconsistentCachedElectricalDetails() {
+        let input = PowerPortConnections(transports: [port(1)], sources: [selected(port(1))])
+        let fastPower = input.inputPower(external: true, telemetry: systemInput, measuredInputWatts: 25)
+        XCTAssertEqual(fastPower.first?.watts, 25)
+        XCTAssertNil(fastPower.first?.voltage)
+        XCTAssertNil(fastPower.first?.current)
+        let compatible = input.inputPower(external: true, telemetry: systemInput, measuredInputWatts: 80)
+        XCTAssertEqual(compatible.first?.watts, 80)
+        XCTAssertEqual(compatible.first?.voltage, 18.771)
+        XCTAssertEqual(compatible.first?.current, 4.343)
+    }
+
     func testThreeConnectionsDisplayOneInputAndTwoOutputs() throws {
         let ports = PowerPortConnections(
             transports: [port(1), port(2), port(4), port(1, kind: 17, active: false)],
