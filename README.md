@@ -16,19 +16,19 @@
 </p>
 
 <p align="center">
-<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.2/Drawstate-1.1.2.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
+<a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.3/Drawstate-1.1.3.dmg"><img src="docs/assets/downloads/download_1.svg" width="240" height="48" alt="Download for macOS"></a>
 </p>
 
-<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.2/Drawstate-1.1.2.dmg">DMG · v1.1.2 · Apple Silicon and Intel · macOS 14 or later</a></p>
+<p align="center"><a href="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.3/Drawstate-1.1.3.dmg">DMG · v1.1.3 · Apple Silicon and Intel · macOS 14 or later</a></p>
 
-<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.2">Release notes</a></p>
+<p align="center"><a href="#install">Install with Homebrew</a> · <a href="https://github.com/Kian-hdr/Drawstate/releases/tag/v1.1.3">Release notes</a></p>
 
 ## Screenshots
 
-<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, net and individual USB-C wattage, voltage and current, the charge-limit slider, and the compact Power Details card"></p>
+<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with the power-balance estimate for Mac draw, power flow, fully charged battery, net and individual USB-C wattage, voltage and current, the charge-limit slider, and the compact Power Details card"></p>
 <p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate Settings About pane with the app icon, version, edition, Check for Updates, and credits"></p>
 
-Overview uses sample telemetry.
+Overview uses sample telemetry rendered by the native app interface.
 
 Drawstate is a native, open-source macOS menu-bar utility for live power and battery telemetry. It shows how much power your Mac is receiving or consuming, battery percentage, power flow, and estimated time until full or empty.
 
@@ -39,7 +39,7 @@ Created by **Kian Konrad**, the primary developer, and released under the [MIT L
 - Live signed wattage in the menu bar with optional smoothing of changing readings
 - Battery percentage inside a level-aware battery icon
 - Time until full or empty with an early estimate from the first usable reading and small hour/minute units in the menu bar
-- Adapter input, Mac load, and battery charge or supply flow
+- Consistent adapter input, estimated total Mac draw including connected devices, and battery charge or supply flow
 - Compact Power Details card with battery voltage, current, adapter rating, and cycle count
 - Battery percentage and health
 - Signed software update checks in Drawstate Direct
@@ -59,7 +59,7 @@ See [the complete feature guide](docs/FEATURES.md).
 - macOS 14 Sonoma or later
 - Apple Silicon or Intel Mac
 
-Some measurements depend on what a particular Mac and charger expose. Drawstate Direct can use fast, read-only Apple Silicon power sensors to supplement system telemetry. When power readings are pending during a source change, the panel displays loading feedback. Unavailable measurements appear as `—`.
+Some measurements depend on what a particular Mac and charger expose. Drawstate Direct can use fast, read-only Apple Silicon power sensors to supplement system telemetry. Drawstate updates the power source immediately and displays loading feedback while the first usable electrical readings settle, including during USB-C power negotiation. Unavailable measurements appear as `—`.
 
 ## Install
 
@@ -107,7 +107,9 @@ The local package script uses ad-hoc signing unless `DRAWSTATE_SIGNING_IDENTITY`
 
 Launch Drawstate and click its battery item in the menu bar. The overview panel shows live system, adapter, and battery flow. Click **Settings** in the menu-bar popover to open the standalone Settings window and choose which icons, metrics, and cards appear.
 
-In the menu bar, positive wattage means the Mac is receiving adapter power, and negative wattage means the battery is supplying power. In the Ports card, positive wattage means power enters the Mac and negative wattage means power leaves it. Readings are estimates from system telemetry and can differ from an external power meter. You can enable or disable short-term display averaging in Settings. Connecting or disconnecting power resets the average immediately.
+In the menu bar, positive wattage shows incoming adapter power, and negative wattage shows power supplied by the battery. In the Ports card, positive wattage means power enters the Mac and negative wattage means power leaves it. When available, **Mac draw** estimates total draw including connected devices from incoming DC power and signed battery flow. The estimated wall input includes charger losses and can differ from the incoming DC reading. Readings are estimates from system telemetry and can differ from an external power meter.
+
+You can enable or disable display smoothing in Settings. With smoothing enabled, Drawstate rejects isolated spikes, uses a short-term adaptive average for sustained changes, and avoids showing unstable values while a new power source negotiates.
 
 ### Compatible power banks
 
