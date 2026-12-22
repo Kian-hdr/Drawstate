@@ -25,7 +25,7 @@
 
 ## Screenshots
 
-<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, net and individual port power readings, the charge-limit slider, and the compact Power Details card"></p>
+<p align="center"><img src="docs/assets/screenshots/Overview.png" width="396" alt="Drawstate overview with power flow, battery runtime, net and individual USB-C wattage, voltage and current, the charge-limit slider, and the compact Power Details card"></p>
 <p align="center"><img src="docs/assets/screenshots/Settings.png" width="590" alt="Drawstate Settings About pane with the app icon, version, edition, Check for Updates, and credits"></p>
 
 Overview uses sample telemetry.
@@ -36,7 +36,7 @@ Created by **Kian Konrad**, the primary developer, and released under the [MIT L
 
 ## Highlights
 
-- Live signed wattage in the menu bar
+- Live signed wattage in the menu bar with optional smoothing of changing readings
 - Battery percentage inside a level-aware battery icon
 - Time until full or empty with an early estimate from the first usable reading and small hour/minute units in the menu bar
 - Adapter input, Mac load, and battery charge or supply flow
@@ -47,10 +47,10 @@ Created by **Kian Konrad**, the primary developer, and released under the [MIT L
 - Native Command-drag menu-bar positioning
 - Native adaptive app icon with Default, Dark, and Monochrome appearances
 - Separate Settings window with native Liquid Glass tabs on macOS 26 and later
-- Ports card with USB-C output and measured input from the active USB-C or MagSafe charger
+- Ports card with measured USB-C output and input from the active USB-C or MagSafe charger, including voltage and current when available
 - Optional Thunderbolt dock-only charge limits in Drawstate Direct
 - Optional start at login through the standard macOS login-item service
-- No account, cloud service, administrator access, analytics, or network connection
+- Local power telemetry without an account, cloud service, administrator access, or analytics
 
 See [the complete feature guide](docs/FEATURES.md).
 
@@ -59,7 +59,7 @@ See [the complete feature guide](docs/FEATURES.md).
 - macOS 14 Sonoma or later
 - Apple Silicon or Intel Mac
 
-Some measurements depend on what a particular Mac and charger expose. Missing readings appear as `—` rather than zero.
+Some measurements depend on what a particular Mac and charger expose. Drawstate Direct can use fast, read-only Apple Silicon power sensors to supplement system telemetry. When power readings are pending during a source change, the panel displays loading feedback. Unavailable measurements appear as `—`.
 
 ## Install
 
@@ -107,7 +107,7 @@ The local package script uses ad-hoc signing unless `DRAWSTATE_SIGNING_IDENTITY`
 
 Launch Drawstate and click its battery item in the menu bar. The overview panel shows live system, adapter, and battery flow. Click **Settings** in the menu-bar popover to open the standalone Settings window and choose which icons, metrics, and cards appear.
 
-Positive wattage means the Mac or battery is receiving adapter power. Negative wattage means the battery is supplying power. Readings are system telemetry estimates, not calibrated electrical-meter measurements.
+In the menu bar, positive wattage means the Mac is receiving adapter power, and negative wattage means the battery is supplying power. In the Ports card, positive wattage means power enters the Mac and negative wattage means power leaves it. Readings are estimates from system telemetry and can differ from an external power meter. You can enable or disable short-term display averaging in Settings. Connecting or disconnecting power resets the average immediately.
 
 ### Compatible power banks
 
