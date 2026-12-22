@@ -18,7 +18,7 @@ final class PowerPresentationFilterTests: XCTestCase {
             XCTAssertLessThanOrEqual(abs(sample.adapterContributionWatts! - last), 3)
             XCTAssertEqual(sample.wallInputWatts!, sample.adapterContributionWatts! + 2, accuracy: 0.001)
             if second >= 12 {
-                XCTAssertEqual(sample.adapterContributionWatts!, 26, accuracy: 1)
+                XCTAssertEqual(sample.adapterContributionWatts!, 26, accuracy: 1.5)
             }
             last = sample.adapterContributionWatts!
         }

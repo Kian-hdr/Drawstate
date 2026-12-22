@@ -378,10 +378,14 @@ private struct ReadingWindow<Reading> {
         let threshold = max(deadband * 4, abs(referenceValue) * 0.25)
         let accepted = !confirmed && abs(currentValue - referenceValue) > threshold ? reference : reading
 
-        // Two distinct agreeing samples support a sustained step. Rapid retries
-        // replace a slot and cannot create another independent observation.
-        if let baseline, confirmed, abs(currentValue - baseline) > max(deadband * 4, abs(baseline) * 0.25) {
-            adaptiveUntil = timestamp.addingTimeInterval(6)
+        // Three distinct agreeing samples support a sustained step. Requiring
+        // the third prevents a brief double spike from shortening the history.
+        // Rapid retries replace a slot and cannot create another observation.
+        let sustained = recent.count == 3 && recent.allSatisfy { observation in
+            abs(observation.value[keyPath: metric]! - currentValue) <= max(deadband * 3, abs(currentValue) * 0.15)
+        }
+        if let baseline, sustained, abs(currentValue - baseline) > max(deadband * 4, abs(baseline) * 0.25) {
+            adaptiveUntil = timestamp.addingTimeInterval(8)
         }
         let acceptedObservation = Observation(value: accepted, timestamp: timestamp)
         if replacesSlot, !readings.isEmpty {
@@ -389,7 +393,7 @@ private struct ReadingWindow<Reading> {
         } else {
             readings.append(acceptedObservation)
         }
-        let horizon: TimeInterval = adaptiveUntil.map { timestamp < $0 } == true ? 6 : 10
+        let horizon: TimeInterval = adaptiveUntil.map { timestamp < $0 } == true ? 8 : 11
         let cutoff = timestamp.addingTimeInterval(-horizon)
         readings.removeAll { $0.timestamp <= cutoff }
         var previousTime = cutoff
