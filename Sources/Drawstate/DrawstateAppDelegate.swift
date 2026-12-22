@@ -364,7 +364,11 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     private func runtimeMenuText(compact: Bool, hideTemporary: Bool) -> String? {
-        if monitor.sample.state == .full { return "Full" }
+        if monitor.sample.state == .full {
+            transientIdentity = nil
+            return "Full"
+        }
+        let temporaryDuration: TimeInterval = 4
         let temporary: String?
         switch monitor.sample.state {
         case .paused: temporary = "Paused"
@@ -375,11 +379,21 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         if transientIdentity != temporary {
             transientIdentity = temporary
             transientStartedAt = Date()
+            // Sample deduplication may eliminate the next periodic redraw. Expire the
+            // temporary text once even when telemetry remains identical.
+            if temporary != nil {
+                let startedAt = transientStartedAt
+                DispatchQueue.main.asyncAfter(deadline: .now() + temporaryDuration) { [weak self] in
+                    guard let self, self.transientIdentity != nil, self.transientStartedAt == startedAt else { return }
+                    self.scheduleStatusItemUpdate()
+                }
+            }
         }
         if let temporary {
             return !hideTemporary || PowerFormatting.temporaryStatusIsVisible(
                 since: transientStartedAt,
-                now: Date()
+                now: Date(),
+                duration: temporaryDuration
             )
                 ? temporary : nil
         }
