@@ -72,7 +72,8 @@ final class PowerPresentationFilterTests: XCTestCase {
         full.electricalReadingState = .awaitingDriver
         let filtered = filter.presentation(for: full, smoothing: true)
         XCTAssertEqual(filtered.adapterContributionWatts, 12)
-        XCTAssertEqual(filtered.systemLoadWatts, 0)
+        XCTAssertEqual(filtered.systemLoadWatts, filtered.adapterContributionWatts)
+        XCTAssertTrue(filtered.systemLoadIsPowerBalanceEstimate)
         XCTAssertEqual(filtered.batteryFlowWatts, 0)
         XCTAssertNil(filtered.wallInputWatts)
 
@@ -82,8 +83,8 @@ final class PowerPresentationFilterTests: XCTestCase {
         let restored = filter.presentation(for: full, smoothing: true)
         XCTAssertGreaterThan(restored.adapterContributionWatts!, 12)
         XCTAssertLessThan(restored.adapterContributionWatts!, 25)
-        XCTAssertGreaterThan(restored.systemLoadWatts!, 0)
-        XCTAssertLessThan(restored.systemLoadWatts!, 28)
+        XCTAssertEqual(restored.systemLoadWatts, restored.adapterContributionWatts)
+        XCTAssertTrue(restored.systemLoadIsPowerBalanceEstimate)
         XCTAssertEqual(restored.wallInputWatts!, restored.adapterContributionWatts! + 2, accuracy: 0.001)
     }
 
@@ -276,9 +277,120 @@ final class PowerPresentationFilterTests: XCTestCase {
         let average = filter.presentation(for: charging(40, at: 1), smoothing: true)
         XCTAssertEqual(average.adapterContributionWatts, 20)
         let raw = charging(19, at: 1.1)
-        XCTAssertEqual(filter.presentation(for: raw, smoothing: false), raw)
+        let direct = filter.presentation(for: raw, smoothing: false)
+        XCTAssertEqual(direct.adapterContributionWatts, raw.adapterContributionWatts)
+        XCTAssertEqual(direct.batteryFlowWatts, raw.batteryFlowWatts)
+        XCTAssertEqual(direct.systemLoadWatts, raw.systemLoadWatts)
+        XCTAssertTrue(direct.systemLoadIsPowerBalanceEstimate)
         let next = charging(35, at: 1.2)
-        XCTAssertEqual(filter.presentation(for: next, smoothing: true), next)
+        let fresh = filter.presentation(for: next, smoothing: true)
+        XCTAssertEqual(fresh.adapterContributionWatts, next.adapterContributionWatts)
+        XCTAssertEqual(fresh.batteryFlowWatts, next.batteryFlowWatts)
+        XCTAssertEqual(fresh.systemLoadWatts, next.systemLoadWatts)
+    }
+
+    func testBatteryHeaderAndMacDrawUseMeasuredTotalBatterySupplyDespiteLaggingSystemSensor() {
+        var sample = PowerSample()
+        sample.timestamp = start
+        sample.state = .battery
+        sample.electricalReadingState = .measured
+        sample.systemLoadWatts = 23
+        sample.voltageVolts = 12.96
+        sample.currentAmps = -1.36
+        sample.batteryFlowWatts = 12.96 * -1.36
+#if !APP_STORE
+        sample.usbPower.isAvailable = true
+        sample.usbPower.connectedPorts = [PowerPortIdentity(.usbC, number: 2)]
+        sample.usbPower.ports = [USBPortPower(id: 1, watts: 0.3, voltage: 5, current: 0.06, accumulatorCount: 10)]
+#endif
+        for smoothing in [true, false] {
+            var filter = PowerPresentationFilter()
+            let display = filter.presentation(for: sample, smoothing: smoothing)
+            XCTAssertEqual(display.systemLoadWatts!, 17.6256, accuracy: 0.0001)
+            XCTAssertEqual(display.systemLoadWatts!, abs(display.batteryFlowWatts!), accuracy: 0.0001)
+            XCTAssertTrue(display.systemLoadIsPowerBalanceEstimate)
+            XCTAssertEqual(sample.systemLoadWatts, 23, "Preserve the independent raw system sensor")
+#if !APP_STORE
+            XCTAssertEqual(display.usbPower.netWatts, -0.3, "Port load is a separate breakdown of the total")
+#endif
+        }
+    }
+
+    func testACBalanceSubtractsChargingAndAddsSupplementalBatteryPower() {
+        for smoothing in [true, false] {
+            var filter = PowerPresentationFilter()
+            var chargingSample = charging(40, at: 0)
+            chargingSample.batteryFlowWatts = 18
+            chargingSample.systemLoadWatts = 32
+            let charge = filter.presentation(for: chargingSample, smoothing: smoothing)
+            XCTAssertEqual(charge.systemLoadWatts, 22)
+            XCTAssertTrue(charge.systemLoadIsPowerBalanceEstimate)
+            filter.reset()
+
+            var full = charging(24, at: 1)
+            full.state = .full
+            full.isCharging = false
+            full.batteryFlowWatts = 0
+            full.systemLoadWatts = 28
+            let idle = filter.presentation(for: full, smoothing: smoothing)
+            XCTAssertEqual(idle.systemLoadWatts, 24)
+            XCTAssertTrue(idle.systemLoadIsPowerBalanceEstimate)
+            filter.reset()
+
+            var auxiliary = charging(10, at: 2)
+            auxiliary.state = .external
+            auxiliary.isCharging = false
+            auxiliary.batteryFlowWatts = -8
+            auxiliary.systemLoadWatts = 24
+            let supplemented = filter.presentation(for: auxiliary, smoothing: smoothing)
+            XCTAssertEqual(supplemented.systemLoadWatts, 18)
+            XCTAssertTrue(supplemented.systemLoadIsPowerBalanceEstimate)
+        }
+    }
+
+    func testMissingAndInconsistentDCBudgetDoesNotInventMacDraw() {
+        var filter = PowerPresentationFilter()
+        var missing = charging(10, at: 0)
+        missing.batteryFlowWatts = nil
+        missing.systemLoadWatts = nil
+        XCTAssertNil(filter.presentation(for: missing, smoothing: false).systemLoadWatts)
+        missing.systemLoadWatts = 23
+        XCTAssertNil(filter.presentation(for: missing, smoothing: false).systemLoadWatts,
+                     "Known charging input is too low for an unqualified current load")
+        missing.systemLoadWatts = 8
+        let independent = filter.presentation(for: missing, smoothing: false)
+        XCTAssertEqual(independent.systemLoadWatts, 8)
+        XCTAssertFalse(independent.systemLoadIsPowerBalanceEstimate)
+        missing.adapterContributionWatts = nil
+        missing.wallInputWatts = 22
+        missing.systemLoadWatts = 18
+        let wallOnly = filter.presentation(for: missing, smoothing: false)
+        XCTAssertEqual(wallOnly.systemLoadWatts, 18)
+        XCTAssertFalse(wallOnly.systemLoadIsPowerBalanceEstimate, "Never use estimated wall AC as measured DC")
+
+        let inconsistent = charging(10, at: 1) // battery charge 12 W exceeds input 10 W
+        let badBalance = filter.presentation(for: inconsistent, smoothing: false)
+        XCTAssertNil(badBalance.systemLoadWatts)
+        XCTAssertFalse(badBalance.systemLoadIsPowerBalanceEstimate)
+    }
+
+    func testBalanceUsesDisplayedSmoothedSourceValuesAndPreservesLastMeasuredProvenance() {
+        var filter = PowerPresentationFilter()
+        var first = charging(20, at: 0)
+        first.batteryFlowWatts = 5
+        first.systemLoadWatts = 25
+        first.systemLoadIsLastMeasured = true
+        let initial = filter.presentation(for: first, smoothing: true)
+        XCTAssertEqual(initial.systemLoadWatts, 15)
+        XCTAssertFalse(initial.systemLoadIsLastMeasured, "Fresh measured source balance supersedes an older load sensor")
+        var second = charging(26, at: 1)
+        second.batteryFlowWatts = 7
+        second.systemLoadWatts = 34
+        second.electricalReadingState = .lastMeasured
+        let display = filter.presentation(for: second, smoothing: true)
+        XCTAssertEqual(display.systemLoadWatts!, display.adapterContributionWatts! - display.batteryFlowWatts!, accuracy: 0.001)
+        XCTAssertTrue(display.systemLoadIsPowerBalanceEstimate)
+        XCTAssertTrue(display.systemLoadIsLastMeasured)
     }
 
     func testBatteryElectricalTupleAveragesTogetherAndRawMetadataStaysCurrent() {

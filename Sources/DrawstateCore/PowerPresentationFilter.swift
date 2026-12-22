@@ -37,7 +37,9 @@ public struct PowerPresentationFilter {
     public mutating func presentation(for sample: PowerSample, smoothing: Bool) -> PowerSample {
         guard smoothing else {
             reset()
-            return sample
+            var result = sample
+            reconcileDisplayedLoad(&result)
+            return result
         }
         let prior = previous
         if let previous, sample.timestamp < previous.timestamp ||
@@ -179,6 +181,7 @@ public struct PowerPresentationFilter {
                                 accumulatorCount: port.accumulatorCount, isStale: port.isStale)
         }
 #endif
+        reconcileDisplayedLoad(&result)
         return result
     }
 
@@ -241,6 +244,52 @@ public struct PowerPresentationFilter {
         }
         return pendingMeasurements(sample)
     }
+}
+
+/// Present total draw from the same source values shown by the header and power
+/// cards. The independent system sensor can publish on a different cadence. On
+/// battery, its reading must not imply more power than the supply. On AC, DC
+/// input minus signed battery flow accounts for charging and battery assistance.
+/// The estimate includes connected loads; port output is a separate breakdown.
+private func reconcileDisplayedLoad(_ sample: inout PowerSample) {
+    sample.systemLoadIsPowerBalanceEstimate = false
+    if let load = sample.systemLoadWatts, !load.isFinite || load < 0 {
+        sample.systemLoadWatts = nil
+    }
+
+    let estimate: Double
+    if !sample.externalConnected {
+        guard let discharge = sample.batteryFlowWatts, discharge.isFinite, discharge < 0 else { return }
+        estimate = -discharge
+    } else {
+        guard let input = sample.adapterContributionWatts, input.isFinite, input >= 0 else { return }
+        guard let battery = sample.batteryFlowWatts, battery.isFinite else {
+            // A missing battery measurement does not mean zero battery flow. If
+            // charging and even the entire measured input cannot cover the system
+            // sensor reading, keep the current load unavailable until coherent data.
+            if sample.isCharging, let load = sample.systemLoadWatts, load > input {
+                sample.systemLoadWatts = nil
+                sample.systemLoadIsLastMeasured = false
+            }
+            return
+        }
+        let balance = input - battery
+        guard balance.isFinite, balance >= 0 else {
+            // More measured charging power than adapter input is temporally
+            // inconsistent. Never manufacture a zero by clamping the balance.
+            // Retain only an independent load reading within the input budget.
+            if let load = sample.systemLoadWatts, load > input {
+                sample.systemLoadWatts = nil
+                sample.systemLoadIsLastMeasured = false
+            }
+            return
+        }
+        estimate = balance
+    }
+
+    sample.systemLoadWatts = estimate
+    sample.systemLoadIsPowerBalanceEstimate = true
+    sample.systemLoadIsLastMeasured = sample.electricalReadingState == .lastMeasured
 }
 
 private func pendingMeasurements(_ sample: PowerSample) -> PowerSample {

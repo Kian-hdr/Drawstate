@@ -38,6 +38,9 @@ public struct PowerSample: Equatable, Sendable {
     public var batteryReadingTimestamp: Date?
     public var electricalReadingState: ElectricalReadingState = .unavailable
     public var systemLoadIsLastMeasured = false
+    /// The displayed total draw is calculated from the available DC power balance.
+    /// Raw sensor samples retain their independently measured system-load value.
+    public var systemLoadIsPowerBalanceEstimate = false
     public var voltageIsLastMeasured = false
     public var usbPower = USBPowerSnapshot()
     public var state: PowerState = .unavailable

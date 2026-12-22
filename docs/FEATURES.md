@@ -20,6 +20,8 @@ Every menu element can be changed independently in the standalone Settings windo
 - Connected USB-C and MagSafe ports in Drawstate Direct, with watts, voltage, and current when macOS reports them
 - A conditional Power Bank card for compatible USB HID/UPS devices that report usable telemetry
 
+Mac draw estimates total power consumed by the Mac and connected devices. On battery, the available battery supply determines total draw. With external power, Drawstate uses measured adapter input minus signed battery charging power when both readings are available. Supplemental battery discharge adds to the adapter input. USB output is itemized in Ports and is included in total Mac draw. The display identifies balance-derived estimates and distinguishes separately measured system readings when a balance is unavailable.
+
 The Power Bank card can show the reported name/model, remaining percentage, charging state, voltage, current, output wattage, time until empty, and the estimated power-bank percentage at the Mac's charge target. Calculated values are explicitly labeled as estimates. Unsupported and disconnected devices produce no card, placeholder, or menu-bar content.
 
 Unavailable hardware telemetry is shown as `—`, never as a fabricated zero.

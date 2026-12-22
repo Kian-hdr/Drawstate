@@ -192,7 +192,10 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         smoothing = false
         monitor.refresh()
         try await waitUntil { monitor.displayWatts == 40 }
-        XCTAssertEqual(monitor.presentationSample, monitor.sample)
+        XCTAssertEqual(monitor.presentationSample.adapterContributionWatts, monitor.sample.adapterContributionWatts)
+        XCTAssertEqual(monitor.presentationSample.wallInputWatts, monitor.sample.wallInputWatts)
+        XCTAssertEqual(monitor.presentationSample.batteryFlowWatts, monitor.sample.batteryFlowWatts)
+        XCTAssertEqual(monitor.presentationSample.systemLoadWatts, 32)
 
         smoothing = true
         var unplugged = testSample()
@@ -204,6 +207,43 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         XCTAssertNil(monitor.presentationSample.adapterContributionWatts)
         XCTAssertEqual(monitor.presentationSample.batteryFlowWatts, -18)
         XCTAssertEqual(monitor.displayWatts, 18)
+    }
+
+    @MainActor
+    func testBatteryHeaderAndMacDrawReconcileWhenIndependentSystemSensorLags() async throws {
+        var sample = testSample()
+        sample.systemLoadWatts = 23
+        sample.voltageVolts = 12.96
+        sample.currentAmps = -1.36
+        sample.batteryFlowWatts = 12.96 * -1.36
+        let reader = ControlledSampleReader(sample)
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts != nil }
+        XCTAssertEqual(monitor.sample.systemLoadWatts, 23, "The underlying system sensor must remain available as raw telemetry")
+        XCTAssertEqual(try XCTUnwrap(monitor.displayWatts), 17.6256, accuracy: 0.0001)
+        XCTAssertEqual(try XCTUnwrap(monitor.presentationSample.systemLoadWatts), 17.6256, accuracy: 0.0001)
+        XCTAssertTrue(monitor.presentationSample.systemLoadIsPowerBalanceEstimate)
+        XCTAssertFalse(monitor.sample.systemLoadIsPowerBalanceEstimate)
+        XCTAssertEqual(monitor.presentationSample.batteryFlowWatts, monitor.sample.batteryFlowWatts)
+    }
+
+    @MainActor
+    func testConnectedBatterySupplementExplainsMacDrawAboveAdapterInput() async throws {
+        var sample = testSample()
+        sample.state = .external
+        sample.externalConnected = true
+        sample.adapterContributionWatts = 20
+        sample.wallInputWatts = 22
+        sample.batteryFlowWatts = -5
+        sample.systemLoadWatts = 40
+        let reader = ControlledSampleReader(sample)
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts == 20 }
+        XCTAssertEqual(monitor.sample.systemLoadWatts, 40)
+        XCTAssertEqual(monitor.presentationSample.systemLoadWatts, 25)
+        XCTAssertEqual(monitor.presentationSample.batteryFlowWatts, -5)
     }
 
     @MainActor

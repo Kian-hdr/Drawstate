@@ -33,11 +33,11 @@ struct DrawstatePanel: View {
                     MetricCard(
                         title: "Mac draw",
                         value: PowerFormatting.watts(monitor.presentationSample.systemLoadWatts),
-                        subtitle: monitor.presentationSample.systemLoadIsLastMeasured && monitor.presentationSample.systemLoadWatts != nil
-                            ? "Last measured" : nil,
+                        subtitle: macDrawSubtitle,
                         icon: "desktopcomputer",
                         showsProgress: monitor.showsPowerProgress && monitor.presentationSample.systemLoadWatts == nil
                     )
+                    .help("Total power consumed by the Mac and connected devices. When input and battery flow are available, Drawstate estimates this from the displayed power balance.")
                 }
                 if showWallDrawCard {
                     MetricCard(
@@ -160,6 +160,14 @@ struct DrawstatePanel: View {
                     .monospacedDigit()
             }
         }
+    }
+
+    private var macDrawSubtitle: String? {
+        let sample = monitor.presentationSample
+        guard sample.systemLoadWatts != nil else { return nil }
+        if sample.systemLoadIsLastMeasured { return "Last measured" }
+        if sample.systemLoadIsPowerBalanceEstimate { return "Est. including ports" }
+        return "System reading"
     }
 
     private var percentText: String {
