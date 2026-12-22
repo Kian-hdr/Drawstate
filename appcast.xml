@@ -5,23 +5,23 @@ IMPORTANT: This file was signed by Sparkle. Any modifications to this file requi
         <title>Drawstate</title>
         <sparkle:bundleIdentifier>com.kiankonradtajbakhsh.drawstate</sparkle:bundleIdentifier>
         <item>
-            <title>1.1.2</title>
-            <pubDate>Tue, 22 Dec 2026 16:57:50 +0400</pubDate>
-            <sparkle:version>35</sparkle:version>
-            <sparkle:shortVersionString>1.1.2</sparkle:shortVersionString>
+            <title>1.1.3</title>
+            <pubDate>Tue, 22 Dec 2026 22:36:41 +0400</pubDate>
+            <sparkle:version>40</sparkle:version>
+            <sparkle:shortVersionString>1.1.3</sparkle:shortVersionString>
             <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
-            <description sparkle:format="markdown"><![CDATA[### Drawstate 1.1.2
+            <description sparkle:format="markdown"><![CDATA[### Drawstate 1.1.3
 
-- Faster, more reliable power and USB-C telemetry when adapters are connected or disconnected.
-- Stabilized power readings while preserving responsiveness to meaningful changes.
-- Restored port voltage and current when available, and improved loading indicators and consistent port card sizes.
-- Refined Power Details and footer controls.
-- Added signed in-app update discovery and installation for Direct builds.
+- Show the new power source immediately while USB-C power negotiation settles before presenting confirmed wattage.
+- Suppress short-lived spikes, calm changing wattage, and preserve responsiveness to sustained load changes.
+- Reconcile total Mac draw using adapter input and battery flow, with an adaptive headline showing battery supply when unplugged and incoming power while connected.
+- Refine the single battery-flow arrow and simplify the Mac draw card by removing the additional caption.
+- Refresh the native About icon, use a slate-silver Light appearance, and preserve the Dark appearance.
 ]]></description>
-            <enclosure url="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.2/Drawstate-1.1.2.zip" length="3805171" type="application/octet-stream" sparkle:edSignature="Mg9klN1TKMBoqiji0EsaK4Z2do7xFdW0SSEgnfDG7QjpTG/zNk4RxWeTD4NKgSLr3TLQrQ3xDsKNu+exJKN0BA=="></enclosure>
+            <enclosure url="https://github.com/Kian-hdr/Drawstate/releases/download/v1.1.3/Drawstate-1.1.3.zip" length="4051815" type="application/octet-stream" sparkle:edSignature="fNx3njWEQFyzjxYOFiDYHhx0m9KTiQ14h849Z/EyHb+6kht2sLrsAql4A9o1Z+82DTbLTZl+N079XffCfTYeBg=="></enclosure>
         </item>
     </channel>
 </rss><!-- sparkle-signatures:
-edSignature: QAExs6dB/ewRigKICNpUfLXzfmR6fDUUYZgfz6XO6bFiYdZ6rPQJnASevroAx3h3FBBBJVSJc55KeP2lQlb/Aw==
-length: 1653
+edSignature: 6+kkFPISeiDYrCebRthep48xno5xmZ/WbA7UuwANK47yNNRzWx9Kxsou4AYIoL6VQW5SKtI2ysqV3jMTNFcWBA==
+length: 1838
 -->
