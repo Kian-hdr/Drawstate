@@ -135,6 +135,77 @@ final class PowerPresentationFilterTests: XCTestCase {
         XCTAssertEqual(settled.wallInputWatts, 14)
     }
 
+    func testNegotiationReplayDoesNotSeedHistoryWithNearZeroAdapterReading() {
+        var filter = PowerPresentationFilter()
+        var battery = PowerSample()
+        battery.timestamp = start
+        battery.state = .battery
+        battery.batteryFlowWatts = -20
+        battery.currentAmps = -1.5
+        battery.voltageVolts = 13
+        battery.systemLoadWatts = 20
+        _ = filter.presentation(for: battery, smoothing: true)
+
+        var negotiating = charging(0.0076, at: 1)
+        negotiating.batteryFlowWatts = -20
+        negotiating.currentAmps = -1.5
+        negotiating.systemLoadWatts = 20
+#if !APP_STORE
+        let id = PowerPortIdentity(.usbC, number: 2)
+        negotiating.usbPower.inputs = [PortInputPower(id: id, watts: 0.0076, voltage: 3.85, current: 0.002, isSelected: true)]
+#endif
+        let connected = filter.presentation(for: negotiating, smoothing: true)
+        XCTAssertTrue(connected.externalConnected, "Show the source state immediately")
+        XCTAssertTrue(filter.isSettlingPowerSource)
+        XCTAssertNil(connected.adapterContributionWatts)
+        for time in [1.25, 1.5, 1.8, 2.0, 2.25] {
+            negotiating.timestamp = start.addingTimeInterval(time)
+            negotiating.adapterContributionWatts = 0.09
+            let pending = filter.presentation(for: negotiating, smoothing: true)
+            XCTAssertTrue(filter.isSettlingPowerSource)
+            XCTAssertNil(pending.adapterContributionWatts, "Do not seed the window with the transitional input")
+        }
+        var genuine = charging(11.25, at: 2.3)
+        genuine.systemLoadWatts = 20
+        genuine.batteryFlowWatts = -18.66
+        genuine.currentAmps = -1.43
+#if !APP_STORE
+        genuine.usbPower.inputs = [PortInputPower(id: id, watts: 11.25, voltage: 19.78, current: 0.5688, isSelected: true)]
+#endif
+        let first = filter.presentation(for: genuine, smoothing: true)
+        XCTAssertFalse(filter.isSettlingPowerSource)
+        XCTAssertEqual(first.adapterContributionWatts, 11.25, "Seed the first genuine input immediately after negotiation")
+        var stable = charging(21.98, at: 3.28)
+        stable.systemLoadWatts = 20
+        stable.batteryFlowWatts = 0
+        stable.currentAmps = 0
+#if !APP_STORE
+        stable.usbPower.inputs = [PortInputPower(id: id, watts: 21.98, voltage: 19.78, current: 1.1112, isSelected: true)]
+#endif
+        let second = filter.presentation(for: stable, smoothing: true)
+        XCTAssertGreaterThanOrEqual(second.adapterContributionWatts!, 11.25)
+        XCTAssertLessThanOrEqual(second.adapterContributionWatts!, 21.98)
+    }
+
+    func testWeakChargerIsDisplayedAfterBoundedNegotiationDeadline() {
+        var filter = PowerPresentationFilter()
+        var battery = PowerSample()
+        battery.timestamp = start
+        battery.state = .battery
+        battery.batteryFlowWatts = -20
+        battery.systemLoadWatts = 20
+        _ = filter.presentation(for: battery, smoothing: true)
+        var weak = charging(0.2, at: 1)
+        weak.batteryFlowWatts = -20
+        weak.systemLoadWatts = 20
+        XCTAssertNil(filter.presentation(for: weak, smoothing: true).adapterContributionWatts)
+        weak.timestamp = start.addingTimeInterval(3.4)
+        XCTAssertNil(filter.presentation(for: weak, smoothing: true).adapterContributionWatts)
+        weak.timestamp = start.addingTimeInterval(3.5)
+        XCTAssertEqual(filter.presentation(for: weak, smoothing: true).adapterContributionWatts, 0.2)
+        XCTAssertFalse(filter.isSettlingPowerSource)
+    }
+
     func testSettlingDeadlineLeavesUnavailableMeasurementsMissing() {
         var filter = PowerPresentationFilter()
         _ = filter.presentation(for: charging(12, at: 0), smoothing: true)

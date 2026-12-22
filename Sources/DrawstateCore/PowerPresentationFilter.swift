@@ -193,6 +193,16 @@ public struct PowerPresentationFilter {
         guard let began = settlingStartedAt else { return sample }
         let elapsed = sample.timestamp.timeIntervalSince(began)
         let power = sourcePower(sample)
+        let negotiating = sourceIsNegotiating(sample)
+        // USB-C may report external power before the adapter is actually supplying
+        // the Mac. Do not initialize the averaging history with the brief low-voltage,
+        // near-zero reading. Once the hardware offers a credible measurement, the
+        // ordinary settling deadline still applies. A weak charger is allowed to
+        // present its real input after the absolute deadline.
+        if negotiating && elapsed < 2.5 {
+            settlingSamples.removeAll(keepingCapacity: true)
+            return pendingMeasurements(sample)
+        }
         if finite(power) {
             if let last = settlingSamples.last, sample.timestamp.timeIntervalSince(last.timestamp) < 0.1 {
                 settlingSamples[settlingSamples.count - 1] = sample
@@ -229,13 +239,29 @@ public struct PowerPresentationFilter {
             if !finite(sample.currentAmps) { seed.currentAmps = nil }
             return seed
         }
-        var pending = sample
-        pending.adapterContributionWatts = nil
-        pending.wallInputWatts = nil
-        pending.batteryFlowWatts = nil
-        pending.currentAmps = nil
-        return pending
+        return pendingMeasurements(sample)
     }
+}
+
+private func pendingMeasurements(_ sample: PowerSample) -> PowerSample {
+    var pending = sample
+    pending.adapterContributionWatts = nil
+    pending.wallInputWatts = nil
+    pending.batteryFlowWatts = nil
+    pending.currentAmps = nil
+    return pending
+}
+
+private func sourceIsNegotiating(_ sample: PowerSample) -> Bool {
+    guard sample.externalConnected else { return false }
+    let batterySupplying = (sample.batteryFlowWatts ?? 0) < -2 || (sample.currentAmps ?? 0) < -0.15
+    let load = sample.systemLoadWatts ?? 0
+    let nearZeroInput = (sourcePower(sample) ?? 0) < max(0.5, load * 0.05)
+#if !APP_STORE
+    if let input = sample.usbPower.inputs.first(where: \.isSelected), let voltage = input.voltage,
+       voltage.isFinite, voltage < 4.5, nearZeroInput || batterySupplying { return true }
+#endif
+    return nearZeroInput && batterySupplying && load > 3
 }
 
 private func sourcePower(_ sample: PowerSample) -> Double? {
@@ -360,7 +386,7 @@ private struct ReadingWindow<Reading> {
         }
 
         let observation = Observation(value: reading, timestamp: timestamp)
-        let replacesSlot = !recent.isEmpty && slotStartedAt.map { timestamp.timeIntervalSince($0) < 0.5 } == true
+        let replacesSlot = !recent.isEmpty && slotStartedAt.map { timestamp.timeIntervalSince($0) < 0.9 } == true
         if replacesSlot {
             recent[recent.count - 1] = observation
         } else {
@@ -381,7 +407,8 @@ private struct ReadingWindow<Reading> {
         // Three distinct agreeing samples support a sustained step. Requiring
         // the third prevents a brief double spike from shortening the history.
         // Rapid retries replace a slot and cannot create another observation.
-        let sustained = recent.count == 3 && recent.allSatisfy { observation in
+        let sustained = recent.count == 3 &&
+            timestamp.timeIntervalSince(recent[0].timestamp) >= 1.8 && recent.allSatisfy { observation in
             abs(observation.value[keyPath: metric]! - currentValue) <= max(deadband * 3, abs(currentValue) * 0.15)
         }
         if let baseline, sustained, abs(currentValue - baseline) > max(deadband * 4, abs(baseline) * 0.25) {
