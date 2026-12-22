@@ -415,8 +415,11 @@ private struct ReadingWindow<Reading> {
             adaptiveUntil = timestamp.addingTimeInterval(8)
         }
         let acceptedObservation = Observation(value: accepted, timestamp: timestamp)
-        if replacesSlot, !readings.isEmpty {
-            readings[readings.count - 1] = acceptedObservation
+        if replacesSlot {
+            // The first actual observation represents the initial full window.
+            // A retry during its slot must not replace all of that weight with
+            // another raw reading. Later slots may safely coalesce their weight.
+            if readings.count > 1 { readings[readings.count - 1] = acceptedObservation }
         } else {
             readings.append(acceptedObservation)
         }

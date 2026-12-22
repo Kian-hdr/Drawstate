@@ -32,6 +32,21 @@ final class PowerPresentationFilterTests: XCTestCase {
         }
     }
 
+    func testRetryDuringInitialSlotDoesNotReplaceEntireSeedHistory() {
+        var filter = PowerPresentationFilter()
+        var battery = PowerSample()
+        battery.timestamp = start
+        battery.state = .battery
+        battery.batteryFlowWatts = -24
+        XCTAssertEqual(filter.presentation(for: battery, smoothing: true).batteryFlowWatts, -24)
+        battery.timestamp = start.addingTimeInterval(0.76)
+        battery.batteryFlowWatts = -18.8
+        XCTAssertEqual(filter.presentation(for: battery, smoothing: true).batteryFlowWatts, -24)
+        battery.timestamp = start.addingTimeInterval(1.02)
+        let next = filter.presentation(for: battery, smoothing: true)
+        XCTAssertLessThan(abs(next.batteryFlowWatts! + 24), 1)
+    }
+
     func testUpdatesWithinOneSlotDoNotConfirmRapidRetries() {
         var filter = PowerPresentationFilter()
         _ = filter.presentation(for: charging(10, at: 0), smoothing: true)
