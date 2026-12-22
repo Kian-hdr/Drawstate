@@ -133,6 +133,11 @@ final class DrawstateMenuPowerStatusTests: XCTestCase {
             indicator.setLoading(false, reduceMotion: false)
             XCTAssertTrue(indicator.isHidden)
             XCTAssertTrue(dots.allSatisfy { $0.animation(forKey: "fade") == nil })
+
+            indicator.setLoading(true, reduceMotion: false)
+            RuntimeLoadingDotsRepresentable.dismantleNSView(indicator, coordinator: ())
+            XCTAssertTrue(indicator.isHidden)
+            XCTAssertTrue(dots.allSatisfy { $0.animation(forKey: "fade") == nil })
         }
     }
 

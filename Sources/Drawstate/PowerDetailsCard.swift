@@ -22,8 +22,16 @@ struct PowerDetailsCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 10) {
-            Label("Power Details", systemImage: "info.circle")
-                .font(.headline)
+            HStack(alignment: .firstTextBaseline) {
+                Label("Power Details", systemImage: "info.circle")
+                    .font(.headline)
+                if sample.voltageIsLastMeasured, sample.voltageVolts != nil {
+                    Spacer(minLength: 4)
+                    Text("Last measured voltage")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
 
             ViewThatFits(in: .horizontal) {
                 HStack(alignment: .top, spacing: 20) {

@@ -8,9 +8,11 @@ final class DrawstatePopoverSizingTests: XCTestCase {
     func testClosedPopoverCanReleaseDashboardHost() async throws {
         let layout = DrawstatePopoverLayout()
         let monitor = PowerMonitor(startMonitoring: false)
-        let popover = NSPopover()
         weak var releasedHost: NSHostingController<DrawstatePanel>?
+        weak var releasedPopover: NSPopover?
         autoreleasepool {
+            let popover = NSPopover()
+            releasedPopover = popover
             let host = NSHostingController(rootView: DrawstatePanel(monitor: monitor, layout: layout, openSettings: {}))
             releasedHost = host
             popover.contentViewController = host
@@ -19,10 +21,11 @@ final class DrawstatePopoverSizingTests: XCTestCase {
             popover.contentViewController = nil
         }
         for _ in 0..<10 {
-            if releasedHost == nil { break }
+            if releasedHost == nil && releasedPopover == nil { break }
             try await Task.sleep(for: .milliseconds(10))
         }
         XCTAssertNil(releasedHost, "A closed popover must not retain the dashboard hosting controller")
+        XCTAssertNil(releasedPopover, "A closed dashboard must release its native popover container")
     }
 
     func testNativePopoverKnowsDashboardWidthBeforeOpening() async {

@@ -135,4 +135,8 @@ struct RuntimeLoadingDotsRepresentable: NSViewRepresentable {
     func updateNSView(_ view: RuntimeLoadingDots, context: Context) {
         view.setLoading(true, reduceMotion: reduceMotion)
     }
+
+    static func dismantleNSView(_ nsView: RuntimeLoadingDots, coordinator: ()) {
+        nsView.setLoading(false)
+    }
 }

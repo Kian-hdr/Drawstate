@@ -30,10 +30,21 @@ struct DrawstatePanel: View {
 
             LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
                 if showMacDrawCard {
-                    MetricCard(title: "Mac draw", value: PowerFormatting.watts(monitor.sample.systemLoadWatts), icon: "desktopcomputer")
+                    MetricCard(
+                        title: "Mac draw",
+                        value: PowerFormatting.watts(monitor.sample.systemLoadWatts),
+                        subtitle: monitor.sample.systemLoadIsLastMeasured && monitor.sample.systemLoadWatts != nil
+                            ? "Last measured" : nil,
+                        icon: "desktopcomputer"
+                    )
                 }
                 if showWallDrawCard {
-                    MetricCard(title: "Est. wall draw", value: PowerFormatting.watts(monitor.sample.wallInputWatts), icon: "powerplug.fill")
+                    MetricCard(
+                        title: "Est. wall draw",
+                        value: wallDrawText,
+                        subtitle: showsWallDrawLowerBound ? "Measured DC minimum" : nil,
+                        icon: "powerplug.fill"
+                    )
                 }
                 if showPowerPlugCard {
                     MetricCard(title: "From power plug", value: PowerFormatting.watts(monitor.sample.adapterContributionWatts), icon: "arrow.right.circle")
@@ -110,18 +121,37 @@ struct DrawstatePanel: View {
         HStack {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Drawstate").font(.title2.bold())
-                Text(monitor.sample.state.rawValue).foregroundStyle(statusColor)
+                HStack(spacing: 6) {
+                    Text(monitor.sample.state.rawValue).foregroundStyle(statusColor)
+                    if monitor.sample.electricalReadingState == .lastMeasured {
+                        Text("Last measured")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    } else if monitor.sample.electricalReadingState == .awaitingDriver {
+                        Text("Updating")
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
             }
             Spacer()
-            Text(showPowerDirectionSign
-                ? PowerFormatting.directionalWatts(
-                    monitor.displayWatts,
-                    receiving: monitor.sample.externalConnected,
-                    compact: false
-                )
-                : PowerFormatting.watts(monitor.displayWatts))
-                .font(.system(size: 25, weight: .semibold, design: .rounded))
-                .monospacedDigit()
+            if monitor.showsPowerProgress {
+                RuntimeLoadingDotsRepresentable()
+                    .frame(width: RuntimeLoadingDots.size.width, height: 17)
+                    .scaleEffect(1.5)
+                    .frame(width: 30, height: 30)
+                    .accessibilityLabel("Reading power")
+            } else {
+                Text(showPowerDirectionSign
+                    ? PowerFormatting.directionalWatts(
+                        monitor.displayWatts,
+                        receiving: monitor.sample.externalConnected,
+                        compact: false
+                    )
+                    : PowerFormatting.watts(monitor.displayWatts))
+                    .font(.system(size: 25, weight: .semibold, design: .rounded))
+                    .monospacedDigit()
+            }
         }
     }
 
@@ -131,6 +161,20 @@ struct DrawstatePanel: View {
 
     private var healthText: String? {
         monitor.sample.healthPercent.map { String(format: "%.0f%% health", $0) }
+    }
+
+    private var showsWallDrawLowerBound: Bool {
+        monitor.sample.externalConnected && monitor.sample.wallInputWatts == nil &&
+            monitor.sample.adapterContributionWatts.map { $0 > 0 } == true &&
+            monitor.sample.electricalReadingState == .measured
+    }
+
+    private var wallDrawText: String {
+        if showsWallDrawLowerBound, let adapter = monitor.sample.adapterContributionWatts {
+            let scale = adapter < 10 ? 10.0 : 1.0
+            return "≥" + PowerFormatting.watts(floor(adapter * scale) / scale)
+        }
+        return PowerFormatting.watts(monitor.sample.wallInputWatts)
     }
 
     private var batteryFlowTitle: String {

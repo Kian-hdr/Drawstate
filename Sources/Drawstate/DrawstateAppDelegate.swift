@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import Darwin
 import OSLog
 import SwiftUI
 import DrawstateCore
@@ -24,10 +25,11 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var hasLoadingTextSpacer = false
     private var statusUpdatePending = false
     private var statusGeometryUpdatePending = false
-    private let popover = NSPopover()
-    private var popoverHost: NSHostingController<DrawstatePanel>?
+    private var popover: NSPopover?
     private var welcomeWindow: NSWindow?
     private var settingsWindow: NSWindow?
+    private var memoryReliefTask: Task<Void, Never>?
+    private var lastMemoryRelief = Date.distantPast
     private var cancellables = Set<AnyCancellable>()
     private var transientIdentity: String?
     private var transientStartedAt = Date()
@@ -86,7 +88,8 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func showSettings() {
-        if popover.isShown { popover.performClose(nil) }
+        cancelMemoryRelief()
+        if let popover, popover.isShown { popover.performClose(nil) }
 
         let window: NSWindow
         if let settingsWindow {
@@ -154,14 +157,14 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             .merge(with: NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: button))
             .sink { [weak self] _ in self?.scheduleStatusItemGeometryUpdate() }
             .store(in: &cancellables)
-        popover.behavior = .transient
-        popover.animates = true
-        popover.delegate = self
         updateStatusItem()
     }
 
-    private func preparePopoverHost() -> NSHostingController<DrawstatePanel> {
-        if let popoverHost { return popoverHost }
+    private func makePopover() -> (NSPopover, NSHostingController<DrawstatePanel>) {
+        let popover = NSPopover()
+        popover.behavior = .transient
+        popover.animates = true
+        popover.delegate = self
         let host = NSHostingController(
             rootView: DrawstatePanel(monitor: monitor, layout: popoverLayout) { [weak self] in
                 self?.showSettings()
@@ -169,34 +172,64 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         )
         // Keep native sizing in sync as dashboard cards change.
         host.sizingOptions.insert(.preferredContentSize)
-        popoverHost = host
         popover.contentViewController = host
-        return host
+        return (popover, host)
     }
 
     @objc private func togglePopover(_ sender: NSButton) {
-        if popover.isShown {
+        if let popover, popover.isShown {
             popover.performClose(sender)
         } else {
+            cancelMemoryRelief()
             monitor.setDashboardVisible(true)
             let presentationScreen = sender.window?.screen ?? NSScreen.main
             popoverLayout.update(for: presentationScreen)
-            let host = preparePopoverHost()
+            let (popover, host) = makePopover()
+            self.popover = popover
             DrawstatePopoverSizing.prepare(popover, host: host, width: popoverLayout.width)
             popover.show(relativeTo: DrawstatePopoverAnchor.rect(for: sender, batteryWidth: menuBatteryImageWidth), of: sender, preferredEdge: .minY)
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                self.popover.contentViewController?.view.window?.makeFirstResponder(nil)
+            if !popover.isShown {
+                monitor.setDashboardVisible(false)
+                popover.contentViewController = nil
+                self.popover = nil
+                return
+            }
+            DispatchQueue.main.async { [weak popover] in
+                popover?.contentViewController?.view.window?.makeFirstResponder(nil)
             }
         }
     }
 
     func popoverDidClose(_ notification: Notification) {
-        guard !popover.isShown else { return }
+        guard let closed = notification.object as? NSPopover,
+              popover === closed, !closed.isShown else { return }
         monitor.setDashboardVisible(false)
-        // A closed dashboard must not maintain an observing SwiftUI hierarchy.
-        popover.contentViewController = nil
-        popoverHost = nil
+        // Release the native container as well as the observing SwiftUI hierarchy.
+        closed.contentViewController = nil
+        popover = nil
+        scheduleMemoryRelief()
+    }
+
+    private func cancelMemoryRelief() {
+        memoryReliefTask?.cancel()
+        memoryReliefTask = nil
+    }
+
+    private func scheduleMemoryRelief() {
+        guard memoryReliefTask == nil, Date().timeIntervalSince(lastMemoryRelief) >= 60 else { return }
+        memoryReliefTask = Task { [weak self] in
+            try? await Task.sleep(for: .seconds(2))
+            guard !Task.isCancelled, let self else { return }
+            self.memoryReliefTask = nil
+            guard self.popover == nil, self.settingsWindow == nil, self.welcomeWindow == nil else { return }
+            self.lastMemoryRelief = Date()
+            // Ask the system allocator for a small amount of unused memory only after
+            // an idle close. This never runs on the presentation/telemetry path.
+            let released = await Task.detached(priority: .utility) {
+                malloc_zone_pressure_relief(malloc_default_zone(), 8 * 1024 * 1024)
+            }.value
+            self.performanceLog.info("Released \(released, privacy: .public) bytes of unused allocator pages")
+        }
     }
 
     private func scheduleStatusItemUpdate() {
@@ -224,7 +257,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         if !runtimeLoadingDots.isHidden {
             runtimeLoadingDots.position(in: button, groupedWithBattery: menuBatteryImageWidth != nil)
         }
-        guard popover.isShown else { return }
+        guard let popover, popover.isShown else { return }
         // Let AppKit place the window and arrow together, including at screen edges.
         let anchor = DrawstatePopoverAnchor.rect(for: button, batteryWidth: menuBatteryImageWidth)
         if popover.positioningRect != anchor { popover.positioningRect = anchor }
@@ -244,12 +277,15 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let powerStatus = DrawstateMenuPowerStatus(sample: monitor.sample)
         let shouldEmbed = showIcon && showPercentage && embeddedPercentage &&
             PowerFormatting.roundedPercent(monitor.sample.batteryPercent) != nil
+        let showsPowerLoading = showWattage && monitor.showsPowerProgress
+        let showsRuntimeLoading = showRuntime && monitor.showsRuntimeProgress
+        let showsLoading = showsPowerLoading || showsRuntimeLoading
 
         var parts: [String] = []
         if showPercentage && !shouldEmbed {
             parts.append(PowerFormatting.percent(monitor.sample.batteryPercent))
         }
-        if showWattage {
+        if showWattage && !showsPowerLoading {
             parts.append(showDirection
                 ? PowerFormatting.directionalWatts(
                     monitor.displayWatts,
@@ -260,8 +296,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     ? PowerFormatting.compactWatts(monitor.displayWatts)
                     : PowerFormatting.watts(monitor.displayWatts)))
         }
-        let showsLoading = showRuntime && monitor.showsRuntimeProgress
-        let runtimeText = showRuntime && !showsLoading
+        let runtimeText = showRuntime && !showsRuntimeLoading
             ? runtimeMenuText(compact: compact, hideTemporary: hideTemporary) : nil
         let showsPause = powerStatus == .paused && runtimeText != nil
         if let runtimeText, !showsPause { parts.append(runtimeText) }
@@ -311,7 +346,8 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         var accessibleParts = ["Drawstate", powerStatus.description]
         if shouldEmbed { accessibleParts.append(PowerFormatting.percent(monitor.sample.batteryPercent)) }
         accessibleParts.append(contentsOf: parts)
-        if showsLoading { accessibleParts.append("Estimating battery runtime") }
+        if showsPowerLoading { accessibleParts.append("Reading power") }
+        if showsRuntimeLoading { accessibleParts.append("Estimating battery runtime") }
         let accessibilityLabel = accessibleParts.joined(separator: ", ")
         if button.toolTip != accessibilityLabel {
             button.toolTip = accessibilityLabel
@@ -414,6 +450,7 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func showWelcomeWindow() {
+        cancelMemoryRelief()
         if let welcomeWindow {
             NSApplication.shared.activate(ignoringOtherApps: true)
             welcomeWindow.makeKeyAndOrderFront(nil)
@@ -450,9 +487,11 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         guard let window = notification.object as? NSWindow else { return }
         if window === settingsWindow {
             settingsWindow = nil
+            scheduleMemoryRelief()
         } else if window === welcomeWindow {
             UserDefaults.standard.set(true, forKey: "hasCompletedWelcome")
             welcomeWindow = nil
+            scheduleMemoryRelief()
         }
     }
 }
