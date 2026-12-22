@@ -156,6 +156,53 @@ final class PowerMonitorSchedulingTests: XCTestCase {
     }
 
     @MainActor
+    func testPresentationUsesSameFilteredAdapterValueAsHeaderAndPreservesRawTelemetry() async throws {
+        var initial = testSample()
+        initial.state = .charging
+        initial.externalConnected = true
+        initial.isCharging = true
+        initial.batteryFlowWatts = 8
+        initial.adapterContributionWatts = 20
+        initial.wallInputWatts = 22
+        initial.systemLoadWatts = 12
+        let reader = ControlledSampleReader(initial)
+        var smoothing = true
+        let monitor = PowerMonitor(readSample: { reader.read() }, smoothReadings: { smoothing }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts == 22 }
+
+        try await Task.sleep(for: .milliseconds(800))
+        var spike = initial
+        spike.adapterContributionWatts = 40
+        spike.wallInputWatts = 42
+        spike.systemLoadWatts = 32
+        reader.set(spike)
+        monitor.refresh()
+        try await waitUntil { monitor.sample.adapterContributionWatts == 40 }
+        XCTAssertEqual(monitor.sample.wallInputWatts, 42)
+        XCTAssertEqual(monitor.presentationSample.adapterContributionWatts, 30)
+        XCTAssertEqual(monitor.presentationSample.wallInputWatts, 32)
+        XCTAssertEqual(monitor.presentationSample.systemLoadWatts, 22)
+        XCTAssertEqual(monitor.displayWatts, monitor.presentationSample.wallInputWatts)
+
+        smoothing = false
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts == 42 }
+        XCTAssertEqual(monitor.presentationSample, monitor.sample)
+
+        smoothing = true
+        var unplugged = testSample()
+        unplugged.batteryFlowWatts = -18
+        unplugged.systemLoadWatts = 18
+        reader.set(unplugged)
+        monitor.powerSourceChanged()
+        try await waitUntil { monitor.sample.state == .battery }
+        XCTAssertNil(monitor.presentationSample.adapterContributionWatts)
+        XCTAssertEqual(monitor.presentationSample.batteryFlowWatts, -18)
+        XCTAssertEqual(monitor.displayWatts, 18)
+    }
+
+    @MainActor
     private func waitUntil(_ predicate: () -> Bool) async throws {
         let deadline = Date().addingTimeInterval(2)
         while !predicate(), Date() < deadline { try await Task.sleep(for: .milliseconds(5)) }

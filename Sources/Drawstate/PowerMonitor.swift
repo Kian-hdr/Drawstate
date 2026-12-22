@@ -26,6 +26,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     let objectWillChange = ObservableObjectPublisher()
 
     private(set) var sample = PowerSample()
+    private(set) var presentationSample = PowerSample()
     private(set) var displayWatts: Double?
     private(set) var runtime: RuntimeEstimate?
     private(set) var batterySettings = SystemBatterySettingsSnapshot()
@@ -35,6 +36,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     private let automaticMonitoring: Bool
     private let readSample: @Sendable () -> PowerSample
     private let readPowerBanks: @Sendable () -> [PowerBankSample]
+    private let smoothReadings: () -> Bool
     private let telemetryQueue = DispatchQueue(label: "Drawstate.PowerTelemetry", qos: .userInitiated)
     private let powerBankQueue = DispatchQueue(label: "Drawstate.PowerBanks", qos: .utility)
     private var sampleReadInFlight = false
@@ -46,7 +48,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     private var powerBankGeneration = 0
     private var lastPowerBankRead: Date?
     private var usbPowerFreshness = USBPowerFreshnessTracker()
-    private var wattSmoother = RollingMedian(capacity: 5)
+    private var presentationFilter = PowerPresentationFilter()
     private var runtimeSmoother = RollingMedian(capacity: 7)
     private var powerBankWattSmoother = RollingMedian(capacity: 5)
     private var powerBankRuntimeSmoother = RollingMedian(capacity: 7)
@@ -79,11 +81,13 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     init(
         readSample: @escaping @Sendable () -> PowerSample = { PowerTelemetryReader().read() },
         readPowerBanks: @escaping @Sendable () -> [PowerBankSample] = { PowerBankTelemetryReader().read() },
+        smoothReadings: @escaping () -> Bool = { UserDefaults.standard.object(forKey: "smoothReadings") as? Bool ?? true },
         startMonitoring: Bool = true
     ) {
         self.automaticMonitoring = startMonitoring
         self.readSample = readSample
         self.readPowerBanks = readPowerBanks
+        self.smoothReadings = smoothReadings
 #if !APP_STORE
         chargeLimits.didVerifyLimit = { [weak self] limit in
             guard let self else { return }
@@ -325,7 +329,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
             }
             runtimeRetryTimer?.invalidate()
             runtimeRetryTimer = nil
-            wattSmoother.reset()
+            presentationFilter.reset()
             runtimeSmoother.reset()
             estimator.reset()
 #if !APP_STORE
@@ -335,26 +339,17 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         previousExternalState = newSample.externalConnected
         hasSample = true
 
+        let useSmoothing = smoothReadings()
+        let nextPresentation = presentationFilter.presentation(for: newSample, smoothing: useSmoothing)
         // System load is not adapter input. On battery it can be used as the
         // fallback only when the reader accepts a current-mode electrical sample.
         let hasAcceptedMeasurement = newSample.electricalReadingState == .measured ||
             newSample.electricalReadingState == .lastMeasured
-        let availableLoad = hasAcceptedMeasurement ? newSample.systemLoadWatts : nil
+        let availableLoad = hasAcceptedMeasurement ? nextPresentation.systemLoadWatts : nil
         let menuPower: Double? = newSample.externalConnected
-            ? (newSample.wallInputWatts ?? newSample.adapterContributionWatts)
-            : newSample.batteryFlowWatts.map(abs) ?? availableLoad
-        let useSmoothing = UserDefaults.standard.object(forKey: "smoothReadings") as? Bool ?? true
-        let nextWatts: Double?
-        if let menuPower, menuPower.isFinite {
-            // Smooth small variations, but never hold up a major change in actual draw.
-            if let displayWatts, abs(menuPower - displayWatts) > max(2, abs(displayWatts) * 0.35) {
-                wattSmoother.reset()
-            }
-            nextWatts = useSmoothing ? wattSmoother.add(menuPower) : menuPower
-        } else {
-            wattSmoother.reset()
-            nextWatts = nil
-        }
+            ? (nextPresentation.wallInputWatts ?? nextPresentation.adapterContributionWatts)
+            : nextPresentation.batteryFlowWatts.map(abs) ?? availableLoad
+        let nextWatts = menuPower.flatMap { $0.isFinite ? $0 : nil }
 
         let nextRuntime = estimateRuntime(for: newSample, smoothing: useSmoothing)
         let nextPowerBanks = powerBanksWithTarget(powerBanks, macSample: newSample, macRuntime: nextRuntime)
@@ -362,7 +357,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         missingTelemetrySince = nextProgress.telemetry || nextProgress.runtime
             ? (changedPowerMode ? newSample.timestamp : (missingTelemetrySince ?? newSample.timestamp))
             : nil
-        publishSample(newSample, watts: nextWatts, runtime: nextRuntime, banks: nextPowerBanks,
+        publishSample(newSample, presentation: nextPresentation, watts: nextWatts, runtime: nextRuntime, banks: nextPowerBanks,
                       nextProgress: nextProgress)
         recordTransitionReading(sample: newSample, watts: nextWatts, runtime: nextRuntime)
 #if !APP_STORE
@@ -396,19 +391,20 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     }
 
     private func publishSample(
-        _ nextSample: PowerSample, watts: Double?, runtime: RuntimeEstimate?,
+        _ nextSample: PowerSample, presentation: PowerSample, watts: Double?, runtime: RuntimeEstimate?,
         banks: [PowerBankSample], nextProgress: TelemetryProgress
     ) {
         // Time is useful to freshness and estimation, but a new timestamp alone cannot
         // change the visible power card. Send at most one notification for the whole reading.
-        var comparable = nextSample
-        comparable.timestamp = sample.timestamp
-        comparable.batteryReadingTimestamp = sample.batteryReadingTimestamp
-        if comparable != sample || displayWatts != watts || self.runtime != runtime ||
+        var comparable = presentation
+        comparable.timestamp = presentationSample.timestamp
+        comparable.batteryReadingTimestamp = presentationSample.batteryReadingTimestamp
+        if comparable != presentationSample || displayWatts != watts || self.runtime != runtime ||
             !equivalentPowerBanks(powerBanks, banks) || progress != nextProgress {
             objectWillChange.send()
         }
         sample = nextSample
+        presentationSample = presentation
         displayWatts = watts
         self.runtime = runtime
         powerBanks = banks
@@ -496,7 +492,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         }
 #endif
         usbPowerFreshness.reset()
-        wattSmoother.reset()
+        presentationFilter.reset()
         runtimeSmoother.reset()
         estimator.reset()
         runtimeRetryTimer?.invalidate()
@@ -505,7 +501,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         missingTelemetrySince = nil
         if !preserveTransition { powerTransitionAt = nil }
         let unavailable = PowerSample()
-        publishSample(unavailable, watts: nil, runtime: nil,
+        publishSample(unavailable, presentation: unavailable, watts: nil, runtime: nil,
                       banks: clearPowerBanks ? [] : powerBanksWithTarget(powerBanks, macSample: unavailable, macRuntime: nil),
                       nextProgress: .awaitingSample)
     }
@@ -617,7 +613,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         } else {
             powerBankRuntimeEstimator.reset()
         }
-        let smoothing = UserDefaults.standard.object(forKey: "smoothReadings") as? Bool ?? true
+        let smoothing = smoothReadings()
         if smoothing {
             if let output = primary.outputWatts {
                 primary.outputWatts = powerBankWattSmoother.add(output)
