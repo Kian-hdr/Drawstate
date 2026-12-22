@@ -30,6 +30,8 @@ for key in CFBundleShortVersionString CFBundleVersion; do
 done
 [[ -f "$direct_app/Contents/Resources/ChargeLimitBridge.swift" ]]
 [[ -d "$direct_app/Contents/Frameworks/Sparkle.framework" ]]
+[[ -f "$direct_app/Contents/Resources/PowerFlow-LICENSE.txt" ]]
+[[ ! -e "$store_app/Contents/Resources/PowerFlow-LICENSE.txt" ]]
 [[ ! -e "$store_app/Contents/Frameworks/Sparkle.framework" ]]
 if otool -L "$store_app/Contents/MacOS/Drawstate" | grep -q Sparkle; then
   echo "App Store binary links Sparkle" >&2
@@ -50,6 +52,9 @@ store_strings=$(strings "$store_app/Contents/MacOS/Drawstate")
 for forbidden in \
   ChargeLimitController \
   ChargeLimitBridge.swift \
+  AppleSMC \
+  DirectPowerSensor \
+  IOConnectCallStructMethod \
   WFSmartChargeClientHelper \
   SystemBatterySettingsParser \
   chargeSocLimit \

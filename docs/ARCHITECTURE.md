@@ -11,6 +11,7 @@ Drawstate is a native SwiftUI and AppKit menu-bar app with no server component. 
 - `DrawstateCredits.swift`: canonical in-app creator and acknowledgment wording
 - `PowerMonitor.swift`: one-second sampling and published live state
 - `Telemetry.swift`: IOPowerSources parsing plus read-only AppleSmartBattery power-controller telemetry in both editions
+- `DirectPowerSensor.swift`: Direct-only, read-only Apple silicon SMC voltage/current and power measurements. The sensor protocol is hardware-dependent and undocumented; unsupported or failed reads fall back to existing telemetry.
 - `PowerEstimator.swift`: power-flow derivation, smoothing, formatting, and runtime estimation
 - `PowerBankTelemetry.swift`: typed external-battery model, UPS parsing, visibility rules, source selection, and estimates
 - `PowerBankProviders.swift`: public IOPowerSources/HID-UPS reader, USB identity enrichment, and vendor-provider protocols

@@ -76,6 +76,7 @@ if [[ "$edition" == "direct" ]]; then
   # Direct is not sandboxed and does not use Sparkle's optional XPC services.
   rm -rf "$sparkle/Versions/B/XPCServices" "$sparkle/XPCServices"
   cp "$project_dir/Resources/Sparkle-LICENSE.txt" "$app_dir/Contents/Resources/Sparkle-LICENSE.txt"
+  cp "$project_dir/Resources/PowerFlow-LICENSE.txt" "$app_dir/Contents/Resources/PowerFlow-LICENSE.txt"
 fi
 if [[ "$edition" == "direct" ]]; then
   cp "$project_dir/Resources/ChargeLimitBridge.swift" "$app_dir/Contents/Resources/ChargeLimitBridge.swift"

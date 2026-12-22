@@ -45,6 +45,7 @@ Do not reintroduce former product names or legacy identifiers in source, documen
 | `Sources/Drawstate/PowerMonitor.swift` | One-second telemetry sampling, smoothing, runtime-state handling, wake/source-change resets, and published UI state. |
 | `Sources/DrawstateCore/PowerSample.swift` | Typed raw and derived power sample model. Keep unavailable measurements distinct from numeric zero. |
 | `Sources/DrawstateCore/Telemetry.swift` | Public IOPowerSources parsing plus read-only AppleSmartBattery IOKit registry telemetry in both editions. Hardware keys vary, so preserve graceful fallback behavior and the Store review risk. |
+| `Sources/DrawstateCore/DirectPowerSensor.swift` | Direct-only, read-only Apple silicon SMC power sensors. Keep the allowlist narrow and fall back to the existing telemetry when unavailable. |
 | `Sources/DrawstateCore/PowerEstimator.swift` | Derived power flow, runtime estimation, formatting, and smoothing logic. |
 | `Sources/DrawstateCore/PowerBankTelemetry.swift` | Typed external power-source model, UPS parsing, visibility, selection, and estimate logic. |
 | `Sources/DrawstateCore/PowerBankProviders.swift` | Public IOPowerSources/HID-UPS provider, USB identity enrichment, and future vendor protocol boundary. |
@@ -88,6 +89,8 @@ Keep raw telemetry, derived flows, availability, timestamps, and source labels s
 - Prefer the system runtime estimate when valid. Use a clearly marked approximation only after sufficient stable samples.
 
 Never convert missing data into `0 W`, `0 V`, `0 A`, or `0 min`.
+
+The Direct edition may use the verified read-only SMC power keys without elevated privileges to accelerate live measurements between battery-driver publications. Keep all SMC access excluded from the Store build. Do not enumerate keys, write values, or treat negotiated adapter capacity as actual measured input.
 
 External power-bank telemetry must remain separate from the Mac's `PowerSample`. Accept only a documented external UPS source with usable measurements. A plain USB-C connection or charger identity is never proof of a battery. The Power Bank card is conditional and must leave the overview and menu bar unchanged when the source is unsupported, disconnected, or stale. All calculated power-bank values must be labeled as estimates. Future vendor support belongs behind `PowerBankTelemetryProvider` or `PowerBankIdentityProvider` and must use a documented, read-only interface.
 

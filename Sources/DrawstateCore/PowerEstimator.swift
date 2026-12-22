@@ -70,7 +70,10 @@ public struct RuntimeEstimator {
         previousExternalState = sample.externalConnected
         previousSampleTimestamp = sample.timestamp
 
-        let power = directionalPower(in: sample)
+        // Last measured electrical values may remain useful to the dashboard after
+        // driver publication stalls, but cannot validate a new calculated runtime.
+        let power = sample.electricalReadingState == .lastMeasured && sample.batteryReadingTimestamp != nil
+            ? nil : directionalPower(in: sample)
         append(power, readingTimestamp: sample.batteryReadingTimestamp)
         let energyWh = batteryEnergyWh(in: sample)
         let systemMinutes = sample.externalConnected ? sample.systemTimeToFullMinutes : sample.systemTimeToEmptyMinutes

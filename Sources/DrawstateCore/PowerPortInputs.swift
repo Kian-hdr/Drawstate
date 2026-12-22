@@ -52,12 +52,19 @@ struct PowerPortConnections {
         availableInputs = Set(sourcePorts.filter { $0.1 || topology?.contains($0.0) == true }.map(\.0))
     }
 
-    func inputPower(external: Bool, telemetry: [String: Any]) -> [PortInputPower] {
+    func inputPower(external: Bool, telemetry: [String: Any], measuredInputWatts: Double? = nil) -> [PortInputPower] {
         guard external else { return [] }
         let winner = selectedInputs.count == 1 ? selectedInputs.first : nil
-        let power = TelemetryValue.telemetryWatts(telemetry, key: "SystemPowerIn").flatMap { $0 >= 0.05 ? $0 : nil }
+        let power = (measuredInputWatts ?? TelemetryValue.adapterInputWatts(telemetry)).flatMap { $0 >= 0.05 ? $0 : nil }
         let voltage = TelemetryValue.positiveDouble(telemetry["SystemVoltageIn"]).map { $0 / 1000 }
         let current = TelemetryValue.positiveDouble(telemetry["SystemCurrentIn"]).map { $0 / 1000 }
+        let compatibleDetails: Bool = {
+            guard measuredInputWatts != nil else { return true }
+            guard let power, let voltage, let current else { return false }
+            // Controller voltage/current can be from a different sampling interval.
+            // Do not pair them with a new Direct watt measurement if inconsistent.
+            return abs(voltage * current - power) <= max(0.5, power * 0.2)
+        }()
 
         return availableInputs
             .sorted { ($0.connector.rawValue, $0.number) < ($1.connector.rawValue, $1.number) }
@@ -67,8 +74,8 @@ struct PowerPortConnections {
                 return PortInputPower(
                     id: id,
                     watts: selected ? power : nil,
-                    voltage: selected && power != nil ? voltage : nil,
-                    current: selected && power != nil ? current : nil,
+                    voltage: selected && power != nil && compatibleDetails ? voltage : nil,
+                    current: selected && power != nil && compatibleDetails ? current : nil,
                     isSelected: selected
                 )
             }

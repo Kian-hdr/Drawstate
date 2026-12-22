@@ -10,6 +10,7 @@ Drawstate is maintained as two separately packaged editions from one source tree
 | Battery percentage, voltage, current, and time estimates | Yes | Yes, hardware-dependent |
 | Charger capability | Yes | Yes, when IOPowerSources reports it |
 | Detailed AppleSmartBattery and power-controller telemetry | Yes, hardware-dependent | Yes, read-only and hardware-dependent |
+| Faster live electrical measurements | Read-only SMC sensors on supported Apple silicon, with registry fallback | Existing read-only IOPowerSources and registry telemetry |
 | Current configured charge limit | Experimental system telemetry | Unavailable through a documented public API |
 | Charge-limit writing and dock-only rules | Optional experimental control | Completely excluded at compile time |
 | USB-C and MagSafe port power | Optional read-only telemetry | Completely excluded at compile time |
@@ -26,6 +27,7 @@ The Mac App Store build sets `DRAWSTATE_APP_STORE=1` for SwiftPM and passes `-DA
 - `pmset` process execution and charge-limit parsing at runtime
 - Direct's legacy LaunchAgent migration and `launchctl` process execution
 - Sparkle update controller and update controls
+- Direct read-only SMC sensor reader
 
 The App Store app keeps a compact, read-only Battery Settings card and an **Open Battery Settings** shortcut. It does not promote or install the separate Direct edition inside the app. Settings includes an accessible Privacy Policy link.
 

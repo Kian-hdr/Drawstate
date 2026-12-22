@@ -15,6 +15,13 @@ public enum EstimateSource: String, Sendable {
     case early = "Early estimate"
 }
 
+public enum ElectricalReadingState: Equatable, Sendable {
+    case measured
+    case lastMeasured
+    case awaitingDriver
+    case unavailable
+}
+
 public struct RuntimeEstimate: Equatable, Sendable {
     public let seconds: TimeInterval
     public let source: EstimateSource
@@ -29,6 +36,9 @@ public struct PowerSample: Equatable, Sendable {
     public var timestamp = Date()
     /// Timestamp supplied by the battery driver, independent of our polling timestamp.
     public var batteryReadingTimestamp: Date?
+    public var electricalReadingState: ElectricalReadingState = .unavailable
+    public var systemLoadIsLastMeasured = false
+    public var voltageIsLastMeasured = false
     public var usbPower = USBPowerSnapshot()
     public var state: PowerState = .unavailable
     public var externalConnected = false
