@@ -4,6 +4,27 @@ import XCTest
 @testable import Drawstate
 
 final class DrawstatePopoverSizingTests: XCTestCase {
+    @MainActor
+    func testClosedPopoverCanReleaseDashboardHost() async throws {
+        let layout = DrawstatePopoverLayout()
+        let monitor = PowerMonitor(startMonitoring: false)
+        let popover = NSPopover()
+        weak var releasedHost: NSHostingController<DrawstatePanel>?
+        autoreleasepool {
+            let host = NSHostingController(rootView: DrawstatePanel(monitor: monitor, layout: layout, openSettings: {}))
+            releasedHost = host
+            popover.contentViewController = host
+            DrawstatePopoverSizing.prepare(popover, host: host, width: layout.width)
+            XCTAssertNotNil(releasedHost)
+            popover.contentViewController = nil
+        }
+        for _ in 0..<10 {
+            if releasedHost == nil { break }
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertNil(releasedHost, "A closed popover must not retain the dashboard hosting controller")
+    }
+
     func testNativePopoverKnowsDashboardWidthBeforeOpening() async {
         await MainActor.run {
             let layout = DrawstatePopoverLayout()
