@@ -9,6 +9,7 @@ All notable changes will be documented here.
 - Use incoming adapter DC draw consistently in the header, power-input card, and selected input-port readings.
 - Estimate total Mac draw from the measured power balance when available, including connected loads, battery charging, and supplemental battery power. Explain the calculation in the Mac draw tooltip and retain the independent raw sensor measurements.
 - Keep a single dim battery-flow arrow when no active battery power flow is measured.
+- Use the authentic native dark icon in About and the README, with a muted slate-silver appearance in light mode.
 
 ## 1.1.2 - 2026-12-21
 

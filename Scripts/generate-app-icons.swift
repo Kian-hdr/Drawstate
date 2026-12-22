@@ -97,9 +97,9 @@ private func drawIcon(
     switch appearance {
     case .light:
         background = NSGradient(colors: [
-            NSColor(hex: 0xf8fbff),
-            NSColor(hex: 0xe7f1fb),
-            NSColor(hex: 0xd6e6f7)
+            NSColor(hex: 0xa5adb7),
+            NSColor(hex: 0x9ba3ae),
+            NSColor(hex: 0x8e97a3)
         ])!
         panelFill = NSColor(hex: 0x10233a, alpha: 0.88)
         panelStroke = NSColor(hex: 0xffffff, alpha: 0.78)
@@ -212,7 +212,7 @@ private func drawIcon(
     return data
 }
 
-private func resizePNG(_ source: NSImage, pixels: Int) throws -> Data {
+private func resizePNG(_ source: NSImage, pixels: Int, inset: CGFloat = 0) throws -> Data {
     guard let bitmap = NSBitmapImageRep(
         bitmapDataPlanes: nil,
         pixelsWide: pixels,
@@ -232,7 +232,7 @@ private func resizePNG(_ source: NSImage, pixels: Int) throws -> Data {
     NSGraphicsContext.current = context
     context.imageInterpolation = .high
     source.draw(
-        in: NSRect(x: 0, y: 0, width: pixels, height: pixels),
+        in: NSRect(x: 0, y: 0, width: pixels, height: pixels).insetBy(dx: inset, dy: inset),
         from: NSRect(origin: .zero, size: source.size),
         operation: .copy,
         fraction: 1
@@ -247,15 +247,30 @@ private func resizePNG(_ source: NSImage, pixels: Int) throws -> Data {
 try FileManager.default.createDirectory(at: appearancesURL, withIntermediateDirectories: true)
 try FileManager.default.createDirectory(at: iconsetURL, withIntermediateDirectories: true)
 
-let lightData = try drawIcon(.light)
-let darkData = try drawIcon(.dark)
-let foregroundData = try drawIcon(.light, includeBackground: false)
+let arguments = Array(CommandLine.arguments.dropFirst())
+let lightData: Data
+if arguments.count == 2, arguments[0] == "--native-default" {
+    // Icon Composer exports the full icon shape. Match AppKit's 824-point
+    // visible icon on a transparent 1024-point canvas before making the legacy
+    // sizes. This path preserves the original foreground and native dark asset.
+    guard let nativeImage = NSImage(contentsOfFile: arguments[1]) else {
+        throw CocoaError(.fileReadCorruptFile)
+    }
+    lightData = try resizePNG(nativeImage, pixels: 1024, inset: 100)
+} else if arguments.isEmpty {
+    lightData = try drawIcon(.light)
+    let darkData = try drawIcon(.dark)
+    let foregroundData = try drawIcon(.light, includeBackground: false)
+    try darkData.write(to: appearancesURL.appendingPathComponent(Appearance.dark.filename), options: .atomic)
+    try foregroundData.write(
+        to: appearancesURL.appendingPathComponent("AppIcon-Foreground-1024.png"),
+        options: .atomic
+    )
+} else {
+    print("Usage: generate-app-icons.swift [--native-default PATH_TO_ICON_COMPOSER_PNG]")
+    throw CocoaError(.fileReadInvalidFileName)
+}
 try lightData.write(to: appearancesURL.appendingPathComponent(Appearance.light.filename), options: .atomic)
-try darkData.write(to: appearancesURL.appendingPathComponent(Appearance.dark.filename), options: .atomic)
-try foregroundData.write(
-    to: appearancesURL.appendingPathComponent("AppIcon-Foreground-1024.png"),
-    options: .atomic
-)
 try lightData.write(to: resourcesURL.appendingPathComponent("AppIcon-master.png"), options: .atomic)
 
 guard let lightImage = NSImage(data: lightData) else { throw CocoaError(.fileReadCorruptFile) }

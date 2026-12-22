@@ -6,7 +6,7 @@ Drawstate uses Apple's Icon Composer format for the production macOS app icon.
 
 The energy-flow gauge, battery, and lightning bolt form one transparent foreground layer. Icon Composer applies the system mask, background, lighting, depth, and Liquid Glass treatment. The result supports:
 
-- Default appearance for light system contexts
+- Default appearance with a restrained slate-silver background for light system contexts
 - Dark appearance using Apple’s standard System Dark background
 - Monochrome, clear, and tinted system treatments
 - Automatic macOS corner masking and scale behavior
@@ -26,12 +26,19 @@ The icon intentionally uses an opaque system background inside the icon shape an
 ## Regenerating and validating
 
 ```sh
+# Run the source-art generator when changing the foreground artwork.
 ./Scripts/generate-app-icons.swift
+
+# Render the native Default icon and refresh the references and legacy sizes.
+ICON_TOOL="$(dirname "$(xcode-select -p)")/Applications/Icon Composer.app/Contents/Executables/ictool"
+ICON_TEMP="$(mktemp -d)"
+"$ICON_TOOL" Resources/Drawstate.icon --export-image --output-file "$ICON_TEMP/Default.png" --platform macOS --rendition Default --width 1024 --height 1024 --scale 1
+./Scripts/generate-app-icons.swift --native-default "$ICON_TEMP/Default.png"
 iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 ./Scripts/package-app.sh release
 ```
 
-The source-art generator also writes static appearance references. Refresh the published references after compiling an icon change. Export the Default rendition from Icon Composer with `ictool`, centered on a transparent content canvas matching the native icon's scale, and render the installed application's dark appearance using `NSWorkspace.shared.icon(forFile:)` with the Mac's dark icon appearance active. The packaging script uses these native appearance images for the About pane.
+The source-art generator also writes static appearance references. Refresh the published references after compiling an icon change. The `--native-default` mode centers the exported rendition on the native icon canvas and refreshes the master image and fallback sizes while preserving the foreground and dark asset. Render the installed application's dark appearance using `NSWorkspace.shared.icon(forFile:)` with the Mac's dark icon appearance active. The packaging script uses these native appearance images for the About pane.
 
 Open `Resources/Drawstate.icon` in the Icon Composer bundled with Xcode 26 or later before committing an icon change. Verify Default, Dark, and Mono appearances at 1024 pt and at small preview sizes. The package script compiles `Assets.car` and `Drawstate.icns` when the installed toolchain supports Icon Composer; older Xcode builds use the checked-in ICNS fallback.
 
