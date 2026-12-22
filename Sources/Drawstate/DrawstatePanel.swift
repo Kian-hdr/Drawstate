@@ -190,7 +190,7 @@ struct DrawstatePanel: View {
     }
 
     private var batteryFlowIcon: String {
-        guard let flow = monitor.presentationSample.batteryFlowWatts, abs(flow) >= 0.5 else { return "arrow.up.arrow.down" }
+        guard let flow = monitor.presentationSample.batteryFlowWatts, abs(flow) >= 0.5 else { return "minus" }
         return flow >= 0 ? "arrow.down.to.line" : "arrow.up.to.line"
     }
 
@@ -410,7 +410,9 @@ private struct PowerFlowView: View {
             Image(systemName: "arrow.right")
                 .foregroundStyle(sample.externalConnected ? Color.green : Color.secondary.opacity(0.35))
             flowNode("Mac", icon: "laptopcomputer", active: true)
-            Image(systemName: batteryArrow).foregroundStyle(.secondary)
+            Image(systemName: batteryArrow)
+                .foregroundStyle(Color.secondary.opacity(batteryFlowIsActive ? 1 : 0.35))
+                .accessibilityLabel(batteryFlowIsActive ? (batteryArrow == "arrow.right" ? "Into battery" : "From battery") : "No active battery power flow")
             flowNode("Battery", icon: "battery.75percent", active: sample.batteryPercent != nil)
         }
         .frame(maxWidth: .infinity)
@@ -419,8 +421,14 @@ private struct PowerFlowView: View {
     }
 
     private var batteryArrow: String {
-        guard let flow = sample.batteryFlowWatts, abs(flow) >= 0.5 else { return "arrow.left.arrow.right" }
+        guard let flow = sample.batteryFlowWatts, batteryFlowIsActive else {
+            return sample.externalConnected ? "arrow.right" : "arrow.left"
+        }
         return flow >= 0 ? "arrow.right" : "arrow.left"
+    }
+
+    private var batteryFlowIsActive: Bool {
+        sample.batteryFlowWatts.map { abs($0) >= 0.5 } == true
     }
 
     private func flowNode(_ title: String, icon: String, active: Bool) -> some View {
