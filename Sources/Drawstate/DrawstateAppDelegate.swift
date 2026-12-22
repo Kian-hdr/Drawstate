@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import OSLog
 import SwiftUI
 import DrawstateCore
 
@@ -30,6 +31,11 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var cancellables = Set<AnyCancellable>()
     private var transientIdentity: String?
     private var transientStartedAt = Date()
+    private let performanceLog = Logger(
+        subsystem: Bundle.main.bundleIdentifier ?? "Drawstate",
+        category: "Performance"
+    )
+    private var firstPowerReadingRecorded = false
 
     func applicationDidFinishLaunching(_ notification: Notification) {
         if ProcessInfo.processInfo.arguments.contains("--set-login-item-once=on") {
@@ -314,6 +320,13 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         // Status-item width is laid out by macOS after its image/title changes.
         if imageChanged || titleChanged || positionChanged {
             scheduleStatusItemGeometryUpdate()
+        }
+        if !firstPowerReadingRecorded, monitor.displayWatts != nil {
+            firstPowerReadingRecorded = true
+            let launch = NSRunningApplication.current.launchDate ?? Date()
+            let milliseconds = max(0, Int(Date().timeIntervalSince(launch) * 1000))
+            let visible = statusItem?.isVisible == true
+            performanceLog.notice("First valid power reading applied after \(milliseconds, privacy: .public) ms; status item enabled: \(visible, privacy: .public)")
         }
     }
 
