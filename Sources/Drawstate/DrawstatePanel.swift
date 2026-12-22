@@ -166,7 +166,7 @@ struct DrawstatePanel: View {
         let sample = monitor.presentationSample
         guard sample.systemLoadWatts != nil else { return nil }
         if sample.systemLoadIsLastMeasured { return "Last measured" }
-        if sample.systemLoadIsPowerBalanceEstimate { return "Est. including ports" }
+        if sample.systemLoadIsPowerBalanceEstimate { return nil }
         return "System reading"
     }
 

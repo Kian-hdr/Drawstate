@@ -17,8 +17,8 @@ The icon intentionally uses an opaque system background inside the icon shape an
 
 - `Resources/Drawstate.icon`: production Icon Composer package
 - `Resources/AppIconAppearances/AppIcon-Foreground-1024.png`: true-alpha foreground source
-- `Resources/AppIconAppearances/AppIcon-Light-1024.png`: light reference and fallback artwork
-- `Resources/AppIconAppearances/AppIcon-Dark-1024.png`: dark reference artwork matching the system-dark gradient, with the original foreground retained
+- `Resources/AppIconAppearances/AppIcon-Light-1024.png`: native Icon Composer Default rendition on a transparent AppKit-sized icon canvas for the About pane and README
+- `Resources/AppIconAppearances/AppIcon-Dark-1024.png`: the actual native dark icon rendered by AppKit from the packaged application, for the About pane and README
 - `Resources/AppIcon-master.png`: repository and documentation preview
 - `Resources/AppIcon.iconset`: legacy ICNS source sizes
 - `Scripts/generate-app-icons.swift`: deterministic source-art generator
@@ -30,6 +30,8 @@ The icon intentionally uses an opaque system background inside the icon shape an
 iconutil -c icns Resources/AppIcon.iconset -o Resources/AppIcon.icns
 ./Scripts/package-app.sh release
 ```
+
+The source-art generator also writes static appearance references. Refresh the published references after compiling an icon change. Export the Default rendition from Icon Composer with `ictool`, centered on a transparent content canvas matching the native icon's scale, and render the installed application's dark appearance using `NSWorkspace.shared.icon(forFile:)` with the Mac's dark icon appearance active. The packaging script uses these native appearance images for the About pane.
 
 Open `Resources/Drawstate.icon` in the Icon Composer bundled with Xcode 26 or later before committing an icon change. Verify Default, Dark, and Mono appearances at 1024 pt and at small preview sizes. The package script compiles `Assets.car` and `Drawstate.icns` when the installed toolchain supports Icon Composer; older Xcode builds use the checked-in ICNS fallback.
 

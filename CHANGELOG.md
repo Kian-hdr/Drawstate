@@ -7,7 +7,7 @@ All notable changes will be documented here.
 - Detect power-source changes immediately and show loading feedback while electrical readings settle, including USB-C negotiation.
 - Reject isolated power spikes, smooth sustained changes with a bounded adaptive average, and avoid over-weighting rapid retries.
 - Use incoming adapter DC draw consistently in the header, power-input card, and selected input-port readings.
-- Estimate total Mac draw from the measured power balance when available, including connected loads, battery charging, and supplemental battery power. Label the estimate and retain the independent raw sensor measurements.
+- Estimate total Mac draw from the measured power balance when available, including connected loads, battery charging, and supplemental battery power. Explain the calculation in the Mac draw tooltip and retain the independent raw sensor measurements.
 - Keep a single dim battery-flow arrow when no active battery power flow is measured.
 
 ## 1.1.2 - 2026-12-21
