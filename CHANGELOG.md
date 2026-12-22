@@ -8,7 +8,7 @@ All notable changes will be documented here.
 - Validate power measurements and estimates during source transitions, using credible readings immediately when available.
 - Keep the loading indicator visible for unresolved charging measurements while presenting independent values as soon as available.
 - Use validated, read-only live Apple silicon power sensors in the Direct edition, with the existing telemetry sources as a fallback.
-- Restore input-port voltage and current details, keep port cards evenly sized, and smooth the displayed power readings consistently.
+- Restore input-port voltage and current details, keep port cards evenly sized, and smooth the displayed power readings consistently with a bounded short-term average that resets immediately at source changes.
 - Release the native popover and its view hierarchy after closing to reduce retained memory.
 - Move telemetry polling off the UI thread, coalesce refreshes, avoid redundant menu-bar redraws, and release the dashboard when closed.
 - Simplify Quit with a power symbol and add hover feedback to both footer controls.

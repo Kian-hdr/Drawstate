@@ -5,22 +5,29 @@ import XCTest
 final class PowerPresentationFilterTests: XCTestCase {
     private let start = Date(timeIntervalSince1970: 1_000)
 
-    func testAlternatingMeasurementsUseShortAverageAndStableStepConverges() {
+    func testAlternatingMeasurementsAreDampedAndStableStepConverges() {
         var filter = PowerPresentationFilter()
-        let first = filter.presentation(for: charging(30, at: 0), smoothing: true)
-        XCTAssertEqual(first.adapterContributionWatts, 30)
-        XCTAssertEqual(first.wallInputWatts, 32)
-        let second = filter.presentation(for: charging(45, at: 1), smoothing: true)
-        XCTAssertEqual(second.adapterContributionWatts, 37.5)
-        let third = filter.presentation(for: charging(30, at: 2), smoothing: true)
-        XCTAssertEqual(third.adapterContributionWatts, 35)
-        let fourth = filter.presentation(for: charging(45, at: 3), smoothing: true)
-        XCTAssertEqual(fourth.adapterContributionWatts, 40)
-        let fifth = filter.presentation(for: charging(45, at: 4), smoothing: true)
-        XCTAssertEqual(fifth.adapterContributionWatts, 40)
-        let sixth = filter.presentation(for: charging(45, at: 5), smoothing: true)
-        XCTAssertEqual(sixth.adapterContributionWatts, 45, "A genuine step replaces the full window within two seconds")
-        XCTAssertEqual(sixth.wallInputWatts, 47)
+        let first = filter.presentation(for: charging(12, at: 0), smoothing: true)
+        XCTAssertEqual(first.adapterContributionWatts, 12)
+        XCTAssertEqual(first.wallInputWatts, 14)
+        let second = filter.presentation(for: charging(40, at: 1), smoothing: true)
+        XCTAssertEqual(second.adapterContributionWatts, 15.5)
+        for second in 2...16 {
+            let watts = second.isMultiple(of: 2) ? 12.0 : 40.0
+            let sample = filter.presentation(for: charging(watts, at: Double(second)), smoothing: true)
+            if second >= 8 {
+                XCTAssertEqual(sample.adapterContributionWatts, 26)
+                XCTAssertEqual(sample.wallInputWatts, 28)
+            }
+        }
+        for second in 17...24 {
+            let sample = filter.presentation(for: charging(40, at: Double(second)), smoothing: true)
+            if second == 20 { XCTAssertGreaterThan(sample.adapterContributionWatts!, 30) }
+            if second == 24 {
+                XCTAssertEqual(sample.adapterContributionWatts, 40, "A genuine sustained step replaces the complete window")
+                XCTAssertEqual(sample.wallInputWatts, 42)
+            }
+        }
     }
 
     func testUpdatesWithinOneSlotDoNotOverweightRapidRetries() {
@@ -29,10 +36,46 @@ final class PowerPresentationFilterTests: XCTestCase {
         _ = filter.presentation(for: charging(20, at: 1), smoothing: true)
         for time in [1.1, 1.2, 1.3, 1.4] {
             let reading = filter.presentation(for: charging(40, at: time), smoothing: true)
-            XCTAssertEqual(reading.adapterContributionWatts, 25)
+            XCTAssertEqual(reading.adapterContributionWatts!, 10 + 30 * time / 8, accuracy: 0.001)
         }
         let third = filter.presentation(for: charging(10, at: 2), smoothing: true)
-        XCTAssertEqual(third.adapterContributionWatts, 20)
+        XCTAssertEqual(third.adapterContributionWatts!, 15.25, accuracy: 0.001)
+    }
+
+    func testChargingStateAndUnrelatedAvailabilityDoNotResetMeasuredInputOrLoad() {
+        var filter = PowerPresentationFilter()
+        _ = filter.presentation(for: charging(12, at: 0), smoothing: true)
+        var full = charging(40, at: 1)
+        full.state = .full
+        full.isCharging = false
+        full.fullyCharged = true
+        full.batteryFlowWatts = 0
+        full.currentAmps = 0
+        full.wallInputWatts = nil
+        full.electricalReadingState = .awaitingDriver
+        let filtered = filter.presentation(for: full, smoothing: true)
+        XCTAssertEqual(filtered.adapterContributionWatts, 15.5)
+        XCTAssertEqual(filtered.systemLoadWatts, 3.5)
+        XCTAssertEqual(filtered.batteryFlowWatts, 0)
+        XCTAssertNil(filtered.wallInputWatts)
+
+        full.timestamp = start.addingTimeInterval(2)
+        full.wallInputWatts = 42
+        full.electricalReadingState = .measured
+        let restored = filter.presentation(for: full, smoothing: true)
+        XCTAssertEqual(restored.adapterContributionWatts, 19)
+        XCTAssertEqual(restored.systemLoadWatts, 7)
+        XCTAssertGreaterThan(restored.wallInputWatts!, 19)
+        XCTAssertLessThan(restored.wallInputWatts!, 22)
+    }
+
+    func testGapAndClockDiscontinuityStartFreshWithoutDelayedValues() {
+        var filter = PowerPresentationFilter()
+        _ = filter.presentation(for: charging(12, at: 0), smoothing: true)
+        let afterGap = filter.presentation(for: charging(40, at: 3), smoothing: true)
+        XCTAssertEqual(afterGap.adapterContributionWatts, 40)
+        let afterClockChange = filter.presentation(for: charging(18, at: 2), smoothing: true)
+        XCTAssertEqual(afterClockChange.adapterContributionWatts, 18)
     }
 
     func testMissingAndSourceChangesImmediatelyResetPresentation() {
@@ -71,7 +114,7 @@ final class PowerPresentationFilterTests: XCTestCase {
         var filter = PowerPresentationFilter()
         _ = filter.presentation(for: charging(20, at: 0), smoothing: true)
         let average = filter.presentation(for: charging(40, at: 1), smoothing: true)
-        XCTAssertEqual(average.adapterContributionWatts, 30)
+        XCTAssertEqual(average.adapterContributionWatts, 22.5)
         let raw = charging(19, at: 1.1)
         XCTAssertEqual(filter.presentation(for: raw, smoothing: false), raw)
         let next = charging(35, at: 1.2)
@@ -93,9 +136,9 @@ final class PowerPresentationFilterTests: XCTestCase {
         second.batteryPercent = 91
         second.systemTimeToFullMinutes = 10
         let filtered = filter.presentation(for: second, smoothing: true)
-        XCTAssertEqual(filtered.batteryFlowWatts!, 18.05, accuracy: 0.001)
-        XCTAssertEqual(filtered.voltageVolts!, 12.05, accuracy: 0.001)
-        XCTAssertEqual(filtered.currentAmps!, 1.5, accuracy: 0.001)
+        XCTAssertEqual(filtered.batteryFlowWatts!, 22.5125, accuracy: 0.001)
+        XCTAssertEqual(filtered.voltageVolts!, 12.0125, accuracy: 0.001)
+        XCTAssertEqual(filtered.currentAmps!, 1.875, accuracy: 0.001)
         XCTAssertEqual(filtered.batteryFlowWatts!, filtered.voltageVolts! * filtered.currentAmps!, accuracy: 0.1)
         XCTAssertEqual(filtered.batteryPercent, 91)
         XCTAssertEqual(filtered.systemTimeToFullMinutes, 10)
@@ -120,23 +163,53 @@ final class PowerPresentationFilterTests: XCTestCase {
         second.usbPower.inputs = [PortInputPower(id: inputID, watts: 40, voltage: 20, current: 2, isSelected: true)]
         second.usbPower.ports = [USBPortPower(id: 1, watts: 4, voltage: 5, current: 0.8, accumulatorCount: 3)]
         let filtered = filter.presentation(for: second, smoothing: true)
-        XCTAssertEqual(filtered.adapterContributionWatts, 30)
-        XCTAssertEqual(filtered.wallInputWatts, 32)
+        XCTAssertEqual(filtered.adapterContributionWatts, 22.5)
+        XCTAssertEqual(filtered.wallInputWatts, 24.5)
         let input = filtered.usbPower.inputs[0]
-        XCTAssertEqual(input.watts, 30)
-        XCTAssertEqual(input.current, 1.5)
+        XCTAssertEqual(input.watts, 22.5)
+        XCTAssertEqual(input.current, 1.125)
         XCTAssertEqual(input.voltage, 20)
         XCTAssertEqual(input.watts!, input.current! * input.voltage!, accuracy: 0.001)
-        XCTAssertEqual(filtered.usbPower.ports[0].watts, 3)
-        XCTAssertEqual(filtered.usbPower.netWatts, 27)
+        XCTAssertEqual(filtered.usbPower.ports[0].watts, 2.25)
+        XCTAssertEqual(filtered.usbPower.netWatts, 20.25)
 
         var disconnected = second
         disconnected.timestamp = start.addingTimeInterval(1.1)
         disconnected.usbPower.connectedPorts = [inputID]
         disconnected.usbPower.ports = []
         let changed = filter.presentation(for: disconnected, smoothing: true)
-        XCTAssertEqual(changed.adapterContributionWatts, 40)
-        XCTAssertEqual(changed.usbPower.inputs[0].watts, 40)
+        XCTAssertEqual(changed.adapterContributionWatts!, 22.75, accuracy: 0.001)
+        XCTAssertEqual(changed.usbPower.inputs[0].watts, changed.adapterContributionWatts)
+    }
+
+    func testMissingPortDetailsDoNotResetAdapterAndKnownConnectorChangeDoes() {
+        var filter = PowerPresentationFilter()
+        let firstID = PowerPortIdentity(.usbC, number: 2)
+        var first = charging(12, at: 0)
+        first.usbPower.inputs = [PortInputPower(id: firstID, watts: 12, voltage: 20, current: 0.6, isSelected: true)]
+        _ = filter.presentation(for: first, smoothing: true)
+
+        var spike = charging(40, at: 1)
+        spike.usbPower.inputs = [PortInputPower(id: firstID, watts: 40, voltage: nil, current: nil, isSelected: true)]
+        let partial = filter.presentation(for: spike, smoothing: true)
+        XCTAssertEqual(partial.adapterContributionWatts, 15.5)
+        XCTAssertEqual(partial.usbPower.inputs[0].watts, 15.5)
+        XCTAssertNil(partial.usbPower.inputs[0].voltage)
+        XCTAssertNil(partial.usbPower.inputs[0].current)
+
+        var next = charging(18, at: 2)
+        next.usbPower.inputs = [PortInputPower(id: firstID, watts: 18, voltage: 20, current: 0.9, isSelected: true)]
+        let restored = filter.presentation(for: next, smoothing: true)
+        XCTAssertEqual(restored.adapterContributionWatts, 16.25)
+        XCTAssertEqual(restored.usbPower.inputs[0].watts, 16.25)
+        XCTAssertEqual(restored.usbPower.inputs[0].voltage, 20)
+
+        next.timestamp = start.addingTimeInterval(2.1)
+        let secondID = PowerPortIdentity(.usbC, number: 1)
+        next.usbPower.inputs = [PortInputPower(id: secondID, watts: 18, voltage: 20, current: 0.9, isSelected: true)]
+        let changed = filter.presentation(for: next, smoothing: true)
+        XCTAssertEqual(changed.adapterContributionWatts, 18)
+        XCTAssertEqual(changed.usbPower.inputs[0].current, 0.9)
     }
 #endif
 

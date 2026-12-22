@@ -1,15 +1,18 @@
 import Foundation
 
-/// A short display-only average. Raw samples remain separate for the runtime
+/// A time-weighted display-only average. Raw samples remain separate for the runtime
 /// estimator, source/availability detection, and charge controls.
 public struct PowerPresentationFilter {
     private var previous: PowerSample?
     private var load = ReadingWindow<PowerSample>()
     private var adapter = ReadingWindow<PowerSample>()
+    private var wall = ReadingWindow<PowerSample>()
     private var battery = ReadingWindow<PowerSample>()
 #if !APP_STORE
     private var inputs: [PowerPortIdentity: ReadingWindow<PortInputPower>] = [:]
     private var outputs: [Int: ReadingWindow<USBPortPower>] = [:]
+    private var selectedInputID: PowerPortIdentity?
+    private var selectedVoltage: Double?
 #endif
 
     public init() {}
@@ -18,10 +21,13 @@ public struct PowerPresentationFilter {
         previous = nil
         load.reset()
         adapter.reset()
+        wall.reset()
         battery.reset()
 #if !APP_STORE
         inputs.removeAll(keepingCapacity: true)
         outputs.removeAll(keepingCapacity: true)
+        selectedInputID = nil
+        selectedVoltage = nil
 #endif
     }
 
@@ -30,7 +36,32 @@ public struct PowerPresentationFilter {
             reset()
             return sample
         }
-        if let previous, !samePowerMode(previous, sample) { reset() }
+        if let previous, previous.externalConnected != sample.externalConnected ||
+            (previous.state == .unavailable) != (sample.state == .unavailable) { reset() }
+#if !APP_STORE
+        if let selected = sample.usbPower.inputs.first(where: \.isSelected) {
+            // A confirmed connector or PD voltage change represents a new input.
+            // Missing attribution or an independently timed voltage/current pair
+            // must not erase otherwise valid adapter power history.
+            if let selectedInputID, selectedInputID != selected.id {
+                adapter.reset()
+                wall.reset()
+                selectedVoltage = nil
+            } else if let selectedVoltage, let voltage = selected.voltage,
+                      !sameVoltageRange(selectedVoltage, voltage) {
+                adapter.reset()
+                wall.reset()
+            }
+            selectedInputID = selected.id
+            if let voltage = selected.voltage { selectedVoltage = voltage }
+        }
+        if let old = previous?.usbPower.connectedPorts, let new = sample.usbPower.connectedPorts,
+           old != new {
+            // Output indices are firmware labels, so a changed USB topology may
+            // invalidate an output's identity even if its index is reused.
+            outputs.removeAll(keepingCapacity: true)
+        }
+#endif
         previous = sample
         var result = sample
 
@@ -39,9 +70,25 @@ public struct PowerPresentationFilter {
         })
         result.systemLoadWatts = average(loadReadings, \.systemLoadWatts)
 
-        let adapterReadings = adapter.add(sample, at: sample.timestamp, available: finite(sample.adapterContributionWatts ?? sample.wallInputWatts), compatible: adapterCompatible)
+        let adapterReadings = adapter.add(sample, at: sample.timestamp, available: finite(sample.adapterContributionWatts))
+        let wallReadings = wall.add(sample, at: sample.timestamp, available: finite(sample.wallInputWatts))
         result.adapterContributionWatts = average(adapterReadings, \.adapterContributionWatts)
-        result.wallInputWatts = average(adapterReadings, \.wallInputWatts)
+        result.wallInputWatts = average(wallReadings, \.wallInputWatts)
+        if finite(sample.wallInputWatts), let input = result.adapterContributionWatts {
+            // The wall value is itself an estimate from adapter input and loss.
+            // Average the measured loss ratio where both fields were available,
+            // then apply it to the displayed input. Restoration of a missing AC
+            // estimate cannot introduce an unsmoothed DC power spike.
+            let pairs = adapterReadings.filter { reading in
+                guard let dc = reading.value.adapterContributionWatts, dc > 0,
+                      let ac = reading.value.wallInputWatts else { return false }
+                return ac.isFinite && (1...2).contains(ac / dc)
+            }
+            if let dc = average(pairs, \.adapterContributionWatts), dc > 0,
+               let ac = average(pairs, \.wallInputWatts) {
+                result.wallInputWatts = ac + (input - dc) * (ac / dc)
+            }
+        }
 
         let batteryReadings = battery.add(sample, at: sample.timestamp, available: finite(sample.batteryFlowWatts ?? sample.currentAmps ?? sample.voltageVolts), compatible: batteryCompatible)
         result.batteryFlowWatts = average(batteryReadings, \.batteryFlowWatts)
@@ -57,24 +104,29 @@ public struct PowerPresentationFilter {
 
 #if !APP_STORE
         let currentSelected = meteredAdapterInput(sample)
-        let selectedReadings = adapterReadings.compactMap(meteredAdapterInput)
-        // The selected connector is attributed exactly the system-wide input
-        // reading. Smooth the whole measured tuple in that same window.
-        var selectedVoltage = average(selectedReadings, \.voltage)
-        var selectedCurrent = average(selectedReadings, \.current)
-        if needsRepresentative(selectedReadings, mean: (result.adapterContributionWatts, selectedVoltage, selectedCurrent), tuple: {
-            ($0.watts, $0.voltage, $0.current)
-        }), let measured = closest(adapterReadings, to: result.adapterContributionWatts, value: \.adapterContributionWatts),
-           let selected = meteredAdapterInput(measured) {
-            result.adapterContributionWatts = measured.adapterContributionWatts
-            result.wallInputWatts = measured.wallInputWatts
-            selectedVoltage = selected.voltage
-            selectedCurrent = selected.current
+        let selectedReadings = adapterReadings.compactMap { reading -> WeightedReading<PortInputPower>? in
+            guard let selected = meteredAdapterInput(reading.value), selected.id == currentSelected?.id else { return nil }
+            return WeightedReading(value: selected, duration: reading.duration)
         }
+        // Attribute the same averaged input watts to the selected connector. Use
+        // currently available measured details only, tolerating intermittent
+        // missing pairs without resetting either power average.
+        let displayedVoltage = finite(currentSelected?.voltage) ? average(selectedReadings, \.voltage, allowMissing: true) : nil
+        var selectedCurrent = finite(currentSelected?.current) ? average(selectedReadings, \.current, allowMissing: true) : nil
+        if let watts = result.adapterContributionWatts, let volts = displayedVoltage, let amps = selectedCurrent,
+           abs(watts - volts * amps) > max(0.5, abs(watts) * 0.05) {
+            // Partial sampling may give a voltage/current average from a different
+            // subset of observations. Don't present that as a coherent power tuple.
+            selectedCurrent = nil
+        }
+        let inputIDs = Set(sample.usbPower.inputs.map(\.id))
+        inputs = inputs.filter { inputIDs.contains($0.key) }
+        let outputIDs = Set(sample.usbPower.ports.map(\.id))
+        outputs = outputs.filter { outputIDs.contains($0.key) }
         result.usbPower.inputs = sample.usbPower.inputs.map { input in
             if input.id == currentSelected?.id {
                 inputs[input.id] = nil
-                return input.withDisplayedMeasurements(watts: result.adapterContributionWatts, voltage: selectedVoltage, current: selectedCurrent)
+                return input.withDisplayedMeasurements(watts: result.adapterContributionWatts, voltage: displayedVoltage, current: selectedCurrent)
             }
             let readings = inputs[input.id, default: ReadingWindow()].add(input, at: sample.timestamp, available: finite(input.watts), compatible: inputCompatible)
             let watts = average(readings, \.watts)
@@ -105,74 +157,66 @@ public struct PowerPresentationFilter {
     }
 }
 
-private func samePowerMode(_ previous: PowerSample, _ next: PowerSample) -> Bool {
-    guard previous.externalConnected == next.externalConnected,
-          previous.state == next.state,
-          previous.isCharging == next.isCharging,
-          previous.electricalReadingState == next.electricalReadingState else { return false }
-#if !APP_STORE
-    guard previous.usbPower.connectedPorts == next.usbPower.connectedPorts,
-          previous.usbPower.externalPowerConnected == next.usbPower.externalPowerConnected,
-          previous.usbPower.ports.map(\.id) == next.usbPower.ports.map(\.id),
-          previous.usbPower.inputs.count == next.usbPower.inputs.count,
-          zip(previous.usbPower.inputs, next.usbPower.inputs).allSatisfy({ old, new in
-              old.id == new.id && old.isSelected == new.isSelected
-          }) else { return false }
-#endif
-    return true
-}
-
-private func adapterCompatible(_ previous: PowerSample, _ next: PowerSample) -> Bool {
-    guard sameAvailability(previous.adapterContributionWatts, next.adapterContributionWatts),
-          sameAvailability(previous.wallInputWatts, next.wallInputWatts) else { return false }
-#if !APP_STORE
-    switch (meteredAdapterInput(previous), meteredAdapterInput(next)) {
-    case (nil, nil): break
-    case let (old?, new?): guard inputCompatible(old, new) else { return false }
-    default: return false
-    }
-#endif
-    return true
-}
-
 private func batteryCompatible(_ previous: PowerSample, _ next: PowerSample) -> Bool {
-    guard previous.voltageIsLastMeasured == next.voltageIsLastMeasured,
+    guard previous.isCharging == next.isCharging,
+          previous.voltageIsLastMeasured == next.voltageIsLastMeasured,
           sameAvailability(previous.batteryFlowWatts, next.batteryFlowWatts),
           sameAvailability(previous.voltageVolts, next.voltageVolts),
           sameAvailability(previous.currentAmps, next.currentAmps) else { return false }
-    if let old = previous.batteryFlowWatts ?? previous.currentAmps,
-       let new = next.batteryFlowWatts ?? next.currentAmps {
-        return (old < 0) == (new < 0)
+    if let old = previous.batteryFlowWatts, let new = next.batteryFlowWatts {
+        return flowDirection(old, threshold: 0.5) == flowDirection(new, threshold: 0.5)
+    }
+    if let old = previous.currentAmps, let new = next.currentAmps {
+        return flowDirection(old, threshold: 0.05) == flowDirection(new, threshold: 0.05)
     }
     return true
+}
+
+private func flowDirection(_ value: Double, threshold: Double) -> Int {
+    if value >= threshold { return 1 }
+    if value <= -threshold { return -1 }
+    return 0
 }
 
 private func finite(_ value: Double?) -> Bool { value?.isFinite == true }
 private func sameAvailability(_ a: Double?, _ b: Double?) -> Bool { finite(a) == finite(b) }
 
-private func average<Reading>(_ readings: [Reading], _ keyPath: KeyPath<Reading, Double?>) -> Double? {
-    let values = readings.compactMap { $0[keyPath: keyPath] }
-    guard !values.isEmpty, values.count == readings.count, values.allSatisfy(\.isFinite) else { return nil }
-    return values.reduce(0, +) / Double(values.count)
+private struct WeightedReading<Reading> {
+    let value: Reading
+    let duration: TimeInterval
+}
+
+private func average<Reading>(_ readings: [WeightedReading<Reading>], _ keyPath: KeyPath<Reading, Double?>, allowMissing: Bool = false) -> Double? {
+    var total = 0.0
+    var duration = 0.0
+    for reading in readings {
+        guard let value = reading.value[keyPath: keyPath], value.isFinite else {
+            if allowMissing { continue }
+            return nil
+        }
+        total += value * reading.duration
+        duration += reading.duration
+    }
+    return duration > 0 ? total / duration : nil
 }
 
 /// Most voltage/current averages remain coherent with averaged watts (the
 /// voltage varies little). If averaging creates a material discrepancy from
 /// coherent measured pairs, show the actual tuple nearest to the mean instead.
 private typealias ElectricalTuple = (Double?, Double?, Double?)
-private func needsRepresentative<Reading>(_ readings: [Reading], mean: ElectricalTuple, tuple: (Reading) -> ElectricalTuple) -> Bool {
+private func needsRepresentative<Reading>(_ readings: [WeightedReading<Reading>], mean: ElectricalTuple, tuple: (Reading) -> ElectricalTuple) -> Bool {
     func coherent(_ values: ElectricalTuple) -> Bool {
         guard let watts = values.0, let voltage = values.1, let amps = values.2 else { return false }
         return abs(watts - voltage * amps) <= max(0.1, abs(watts) * 0.03)
     }
-    return !readings.isEmpty && readings.allSatisfy { coherent(tuple($0)) } && !coherent(mean)
+    return !readings.isEmpty && readings.allSatisfy { coherent(tuple($0.value)) } && !coherent(mean)
 }
 
-private func closest<Reading>(_ readings: [Reading], to mean: Double?, value: KeyPath<Reading, Double?>) -> Reading? {
+private func closest<Reading>(_ readings: [WeightedReading<Reading>], to mean: Double?, value: KeyPath<Reading, Double?>) -> Reading? {
     guard let mean else { return nil }
     return readings.reversed().min {
-        abs(($0[keyPath: value] ?? mean) - mean) < abs(($1[keyPath: value] ?? mean) - mean)
-    }
+        abs(($0.value[keyPath: value] ?? mean) - mean) < abs(($1.value[keyPath: value] ?? mean) - mean)
+    }?.value
 }
 
 #if !APP_STORE
@@ -203,37 +247,48 @@ private func outputCompatible(_ previous: USBPortPower, _ next: USBPortPower) ->
 }
 #endif
 
-/// A bounded moving average of three observation slots. Rapid retry reads
-/// replace their current slot rather than overweighting one publication.
+/// An eight-second time-weighted moving average. The first real observation
+/// initializes the mean immediately; new readings replace that initial weight
+/// as time elapses. Rapid retries replace their current slot, so they cannot
+/// overweight one publication or grow history beyond twelve observations.
 private struct ReadingWindow<Reading> {
-    private var readings: [Reading] = []
+    private struct Observation {
+        let value: Reading
+        let timestamp: Date
+    }
+
+    private var readings: [Observation] = []
     private var intervalStartedAt: Date?
-    private var lastReadAt: Date?
 
     mutating func reset() {
         readings.removeAll(keepingCapacity: true)
         intervalStartedAt = nil
-        lastReadAt = nil
     }
 
-    mutating func add(_ reading: Reading, at timestamp: Date, available: Bool, compatible: (Reading, Reading) -> Bool) -> [Reading] {
+    mutating func add(_ reading: Reading, at timestamp: Date, available: Bool,
+                      compatible: (Reading, Reading) -> Bool = { _, _ in true }) -> [WeightedReading<Reading>] {
         guard available else {
             reset()
-            return [reading]
+            return [WeightedReading(value: reading, duration: 1)]
         }
-        if let last = readings.last, !compatible(last, reading) { reset() }
-        if let lastReadAt {
-            let gap = timestamp.timeIntervalSince(lastReadAt)
-            if gap < 0 || gap >= 3 { reset() }
+        if let last = readings.last {
+            let gap = timestamp.timeIntervalSince(last.timestamp)
+            if gap < 0 || gap >= 3 || !compatible(last.value, reading) { reset() }
         }
-        lastReadAt = timestamp
-        if let intervalStartedAt, timestamp.timeIntervalSince(intervalStartedAt) < 0.75 {
-            readings[readings.count - 1] = reading
+        let observation = Observation(value: reading, timestamp: timestamp)
+        if readings.count > 1, let intervalStartedAt, timestamp.timeIntervalSince(intervalStartedAt) < 0.75 {
+            readings[readings.count - 1] = observation
         } else {
             intervalStartedAt = timestamp
-            readings.append(reading)
-            if readings.count > 3 { readings.removeFirst() }
+            readings.append(observation)
         }
-        return readings
+        let cutoff = timestamp.addingTimeInterval(-8)
+        readings.removeAll { $0.timestamp <= cutoff }
+        var previousTime = cutoff
+        return readings.compactMap { observation in
+            let duration = observation.timestamp.timeIntervalSince(previousTime)
+            previousTime = observation.timestamp
+            return duration > 0 ? WeightedReading(value: observation.value, duration: duration) : nil
+        }
     }
 }

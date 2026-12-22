@@ -62,6 +62,7 @@ struct DrawstateSettings: View {
                 Toggle("Time remaining", isOn: $showMenuRuntime)
                 Toggle("Hide temporary status text after 4 seconds", isOn: $hideTemporaryMenuStates)
                 Toggle("Smooth changing values", isOn: $smoothReadings)
+                    .help("Use a short-term average for displayed power. Connecting or disconnecting power resets the average immediately.")
                 Text("If all menu elements are off, a minimal status icon remains so Drawstate can still be opened.")
                     .font(.caption)
                     .foregroundStyle(.secondary)

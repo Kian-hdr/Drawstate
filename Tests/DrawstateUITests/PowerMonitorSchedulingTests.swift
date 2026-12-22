@@ -180,9 +180,13 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         monitor.refresh()
         try await waitUntil { monitor.sample.adapterContributionWatts == 40 }
         XCTAssertEqual(monitor.sample.wallInputWatts, 42)
-        XCTAssertEqual(monitor.presentationSample.adapterContributionWatts, 30)
-        XCTAssertEqual(monitor.presentationSample.wallInputWatts, 32)
-        XCTAssertEqual(monitor.presentationSample.systemLoadWatts, 22)
+        let displayedAdapter = try XCTUnwrap(monitor.presentationSample.adapterContributionWatts)
+        let displayedWall = try XCTUnwrap(monitor.presentationSample.wallInputWatts)
+        let displayedLoad = try XCTUnwrap(monitor.presentationSample.systemLoadWatts)
+        XCTAssertGreaterThan(displayedAdapter, 20)
+        XCTAssertLessThan(displayedAdapter, 26, "An isolated power spike should not immediately dominate the display")
+        XCTAssertEqual(displayedWall, displayedAdapter + 2, accuracy: 0.1)
+        XCTAssertEqual(displayedLoad, displayedAdapter - 8, accuracy: 0.1)
         XCTAssertEqual(monitor.displayWatts, monitor.presentationSample.wallInputWatts)
 
         smoothing = false
