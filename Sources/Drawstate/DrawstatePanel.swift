@@ -35,7 +35,8 @@ struct DrawstatePanel: View {
                         value: PowerFormatting.watts(monitor.presentationSample.systemLoadWatts),
                         subtitle: monitor.presentationSample.systemLoadIsLastMeasured && monitor.presentationSample.systemLoadWatts != nil
                             ? "Last measured" : nil,
-                        icon: "desktopcomputer"
+                        icon: "desktopcomputer",
+                        showsProgress: monitor.showsPowerProgress && monitor.presentationSample.systemLoadWatts == nil
                     )
                 }
                 if showWallDrawCard {
@@ -43,14 +44,19 @@ struct DrawstatePanel: View {
                         title: "Est. wall draw",
                         value: wallDrawText,
                         subtitle: showsWallDrawLowerBound ? "Measured DC minimum" : nil,
-                        icon: "powerplug.fill"
+                        icon: "powerplug.fill",
+                        showsProgress: monitor.showsPowerProgress && monitor.presentationSample.externalConnected &&
+                            monitor.presentationSample.wallInputWatts == nil && !showsWallDrawLowerBound
                     )
                 }
                 if showPowerPlugCard {
-                    MetricCard(title: "From power plug", value: PowerFormatting.watts(monitor.presentationSample.adapterContributionWatts), icon: "arrow.right.circle")
+                    MetricCard(title: "From power plug", value: PowerFormatting.watts(monitor.presentationSample.adapterContributionWatts),
+                               icon: "arrow.right.circle", showsProgress: monitor.showsPowerProgress &&
+                                monitor.presentationSample.externalConnected && monitor.presentationSample.adapterContributionWatts == nil)
                 }
                 if showBatteryFlowCard {
-                    MetricCard(title: batteryFlowTitle, value: PowerFormatting.watts(monitor.presentationSample.batteryFlowWatts), icon: batteryFlowIcon)
+                    MetricCard(title: batteryFlowTitle, value: PowerFormatting.watts(monitor.presentationSample.batteryFlowWatts),
+                               icon: batteryFlowIcon, showsProgress: monitor.showsPowerProgress && monitor.presentationSample.batteryFlowWatts == nil)
                 }
                 if showRuntimeCard {
                     MetricCard(
@@ -59,6 +65,7 @@ struct DrawstatePanel: View {
                         subtitle: monitor.runtimeSource,
                         icon: "clock",
                         showsProgress: monitor.showsRuntimeProgress,
+                        progressAccessibilityLabel: "Estimating battery runtime",
                         valueSymbol: monitor.presentationSample.state == .paused ? DrawstateMenuPowerStatus.paused.symbolName : nil
                     )
                 }
@@ -178,12 +185,13 @@ struct DrawstatePanel: View {
     }
 
     private var batteryFlowTitle: String {
-        guard let flow = monitor.presentationSample.batteryFlowWatts else { return "Battery flow" }
+        guard let flow = monitor.presentationSample.batteryFlowWatts, abs(flow) >= 0.5 else { return "Battery flow" }
         return flow >= 0 ? "Into battery" : "From battery"
     }
 
     private var batteryFlowIcon: String {
-        (monitor.presentationSample.batteryFlowWatts ?? 0) >= 0 ? "arrow.down.to.line" : "arrow.up.to.line"
+        guard let flow = monitor.presentationSample.batteryFlowWatts, abs(flow) >= 0.5 else { return "arrow.up.arrow.down" }
+        return flow >= 0 ? "arrow.down.to.line" : "arrow.up.to.line"
     }
 
     private var statusColor: Color {
@@ -411,7 +419,7 @@ private struct PowerFlowView: View {
     }
 
     private var batteryArrow: String {
-        guard let flow = sample.batteryFlowWatts else { return "arrow.left.arrow.right" }
+        guard let flow = sample.batteryFlowWatts, abs(flow) >= 0.5 else { return "arrow.left.arrow.right" }
         return flow >= 0 ? "arrow.right" : "arrow.left"
     }
 
@@ -431,6 +439,7 @@ private struct MetricCard: View {
     var subtitle: String? = nil
     let icon: String
     var showsProgress = false
+    var progressAccessibilityLabel = "Reading power"
     var valueSymbol: String? = nil
 
     var body: some View {
@@ -445,7 +454,7 @@ private struct MetricCard: View {
             if showsProgress {
                 RuntimeLoadingDotsRepresentable()
                     .frame(width: RuntimeLoadingDots.size.width, height: 17)
-                    .accessibilityLabel("Estimating battery runtime")
+                    .accessibilityLabel(progressAccessibilityLabel)
             } else if let valueSymbol {
                 Image(systemName: valueSymbol)
                     .font(.headline)

@@ -131,7 +131,7 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         measured.systemTimeToFullMinutes = 33
         reader.set(measured)
         // No manual refresh; the transition retry should publish new credible values.
-        try await waitUntil { monitor.displayWatts == 41 && monitor.runtime != nil }
+        try await waitUntil { monitor.displayWatts == 40 && monitor.runtime != nil }
         XCTAssertEqual(monitor.primaryRuntimeValue, "33m")
         XCTAssertFalse(monitor.showsTelemetryProgress)
         XCTAssertFalse(monitor.showsPowerProgress)
@@ -169,7 +169,7 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         var smoothing = true
         let monitor = PowerMonitor(readSample: { reader.read() }, smoothReadings: { smoothing }, startMonitoring: false)
         monitor.refresh()
-        try await waitUntil { monitor.displayWatts == 22 }
+        try await waitUntil { monitor.displayWatts == 20 }
 
         try await Task.sleep(for: .milliseconds(800))
         var spike = initial
@@ -183,15 +183,15 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         let displayedAdapter = try XCTUnwrap(monitor.presentationSample.adapterContributionWatts)
         let displayedWall = try XCTUnwrap(monitor.presentationSample.wallInputWatts)
         let displayedLoad = try XCTUnwrap(monitor.presentationSample.systemLoadWatts)
-        XCTAssertGreaterThan(displayedAdapter, 20)
+        XCTAssertGreaterThanOrEqual(displayedAdapter, 20)
         XCTAssertLessThan(displayedAdapter, 26, "An isolated power spike should not immediately dominate the display")
         XCTAssertEqual(displayedWall, displayedAdapter + 2, accuracy: 0.1)
         XCTAssertEqual(displayedLoad, displayedAdapter - 8, accuracy: 0.1)
-        XCTAssertEqual(monitor.displayWatts, monitor.presentationSample.wallInputWatts)
+        XCTAssertEqual(monitor.displayWatts, monitor.presentationSample.adapterContributionWatts)
 
         smoothing = false
         monitor.refresh()
-        try await waitUntil { monitor.displayWatts == 42 }
+        try await waitUntil { monitor.displayWatts == 40 }
         XCTAssertEqual(monitor.presentationSample, monitor.sample)
 
         smoothing = true
@@ -204,6 +204,108 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         XCTAssertNil(monitor.presentationSample.adapterContributionWatts)
         XCTAssertEqual(monitor.presentationSample.batteryFlowWatts, -18)
         XCTAssertEqual(monitor.displayWatts, 18)
+    }
+
+    @MainActor
+    func testSourceChangesImmediatelyWhilePowerSettlesAndAutomaticallyRecovers() async throws {
+        let reader = ControlledSampleReader(testSample())
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts == 10 }
+
+        var connected = testSample()
+        connected.state = .external
+        connected.externalConnected = true
+        connected.adapterContributionWatts = 40
+        connected.wallInputWatts = 45
+        connected.batteryFlowWatts = 0
+        reader.set(connected)
+        monitor.powerSourceChanged()
+        let began = Date()
+        try await waitUntil { monitor.sample.externalConnected }
+        XCTAssertEqual(monitor.presentationSample.state, .external)
+        XCTAssertTrue(monitor.showsPowerProgress)
+        XCTAssertNil(monitor.displayWatts, "The pre-transition value or first negotiating spike must not be presented")
+
+        connected.adapterContributionWatts = 12
+        connected.wallInputWatts = 14
+        reader.set(connected)
+        try await waitUntil { monitor.displayWatts != nil }
+        XCTAssertLessThan(Date().timeIntervalSince(began), 1.1)
+        XCTAssertEqual(monitor.displayWatts, monitor.presentationSample.adapterContributionWatts)
+        XCTAssertLessThan(try XCTUnwrap(monitor.displayWatts), 25)
+        XCTAssertFalse(monitor.showsPowerProgress)
+
+        var unplugged = testSample()
+        unplugged.batteryFlowWatts = -18
+        unplugged.systemLoadWatts = 18
+        reader.set(unplugged)
+        monitor.powerSourceChanged()
+        try await waitUntil { !monitor.sample.externalConnected }
+        XCTAssertNil(monitor.presentationSample.adapterContributionWatts)
+        XCTAssertNil(monitor.displayWatts)
+        XCTAssertTrue(monitor.showsPowerProgress)
+        try await waitUntil { monitor.displayWatts != nil }
+        XCTAssertEqual(monitor.displayWatts, 18)
+        XCTAssertFalse(monitor.showsPowerProgress)
+    }
+
+    @MainActor
+    func testWatchdogDoesNotSkipSettlingAfterDelayedSourceRead() async throws {
+        let reader = BlockingSampleReader { call in
+            var sample = testSample()
+            if call > 1 {
+                sample.state = .external
+                sample.externalConnected = true
+                sample.adapterContributionWatts = call == 2 ? 40 : 12
+                sample.batteryFlowWatts = 0
+            }
+            return sample
+        }
+        defer { for _ in 0..<12 { reader.release() } }
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        reader.release()
+        try await waitUntil { monitor.displayWatts == 10 }
+
+        monitor.powerSourceChanged()
+        try await waitUntil { reader.calls == 2 }
+        try await waitUntil { monitor.sample.state == .unavailable }
+        reader.release()
+        try await waitUntil { monitor.sample.externalConnected }
+        XCTAssertTrue(monitor.showsPowerProgress)
+        XCTAssertNil(monitor.displayWatts)
+        for _ in 0..<12 { reader.release() }
+        try await waitUntil { monitor.displayWatts != nil }
+        XCTAssertLessThan(try XCTUnwrap(monitor.displayWatts), 25)
+        XCTAssertFalse(monitor.showsPowerProgress)
+    }
+
+    @MainActor
+    func testWallEstimateAvailabilityDoesNotSwitchHeaderBetweenACAndDC() async throws {
+        var connected = testSample()
+        connected.state = .external
+        connected.externalConnected = true
+        connected.batteryFlowWatts = 0
+        connected.adapterContributionWatts = 12
+        connected.wallInputWatts = 21
+        let reader = ControlledSampleReader(connected)
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts == 12 }
+
+        connected.wallInputWatts = nil
+        reader.set(connected)
+        monitor.refresh()
+        try await waitUntil { monitor.sample.wallInputWatts == nil }
+        XCTAssertEqual(monitor.displayWatts, 12)
+
+        connected.wallInputWatts = 22
+        reader.set(connected)
+        monitor.refresh()
+        try await waitUntil { monitor.sample.wallInputWatts == 22 }
+        XCTAssertEqual(monitor.displayWatts, 12)
+        XCTAssertEqual(monitor.presentationSample.adapterContributionWatts, 12)
     }
 
     @MainActor
@@ -232,7 +334,12 @@ private func testSample(percent: Double = 50) -> PowerSample {
 private final class BlockingSampleReader: @unchecked Sendable {
     private let lock = NSLock()
     private let gate = DispatchSemaphore(value: 0)
+    private let sampleProvider: @Sendable (Int) -> PowerSample
     private var count = 0
+
+    init(sampleProvider: @escaping @Sendable (Int) -> PowerSample = { testSample(percent: 50 + Double($0)) }) {
+        self.sampleProvider = sampleProvider
+    }
 
     var calls: Int { lock.withLock { count } }
 
@@ -244,7 +351,7 @@ private final class BlockingSampleReader: @unchecked Sendable {
             return count
         }
         _ = gate.wait(timeout: .now() + 3)
-        return testSample(percent: 50 + Double(call))
+        return sampleProvider(call)
     }
 }
 

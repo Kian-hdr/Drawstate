@@ -218,7 +218,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
             } == true
         return TelemetryProgress(
             telemetry: awaitingDriver,
-            power: awaitingDriver && watts == nil,
+            power: (awaitingDriver || presentationFilter.isSettlingPowerSource) && watts == nil,
             runtime: runtimeExpected && runtime == nil && (awaitingDriver || recoveringRuntime)
         )
     }
@@ -237,7 +237,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     func refreshIfNeeded() {
         let now = Date()
         expireStaleData(now: now)
-        if !hasSample || showsTelemetryProgress || showsRuntimeProgress || now.timeIntervalSince(sample.timestamp) >= 0.75 {
+        if !hasSample || showsTelemetryProgress || showsPowerProgress || showsRuntimeProgress || now.timeIntervalSince(sample.timestamp) >= 0.75 {
             requestSample()
         }
         if automaticMonitoring {
@@ -329,7 +329,6 @@ final class PowerMonitor: @preconcurrency ObservableObject {
             }
             runtimeRetryTimer?.invalidate()
             runtimeRetryTimer = nil
-            presentationFilter.reset()
             runtimeSmoother.reset()
             estimator.reset()
 #if !APP_STORE
@@ -346,15 +345,18 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         let hasAcceptedMeasurement = newSample.electricalReadingState == .measured ||
             newSample.electricalReadingState == .lastMeasured
         let availableLoad = hasAcceptedMeasurement ? nextPresentation.systemLoadWatts : nil
+        // Incoming adapter power is the same measurement shown by the input card
+        // and selected port. An independently published wall estimate may appear
+        // or disappear between reads, so prefer the adapter reading consistently.
         let menuPower: Double? = newSample.externalConnected
-            ? (nextPresentation.wallInputWatts ?? nextPresentation.adapterContributionWatts)
+            ? (nextPresentation.adapterContributionWatts ?? nextPresentation.wallInputWatts)
             : nextPresentation.batteryFlowWatts.map(abs) ?? availableLoad
-        let nextWatts = menuPower.flatMap { $0.isFinite ? $0 : nil }
+        let nextWatts = presentationFilter.isSettlingPowerSource ? nil : menuPower.flatMap { $0.isFinite ? $0 : nil }
 
         let nextRuntime = estimateRuntime(for: newSample, smoothing: useSmoothing)
         let nextPowerBanks = powerBanksWithTarget(powerBanks, macSample: newSample, macRuntime: nextRuntime)
         let nextProgress = readingProgress(for: newSample, watts: nextWatts, runtime: nextRuntime)
-        missingTelemetrySince = nextProgress.telemetry || nextProgress.runtime
+        missingTelemetrySince = nextProgress.telemetry || nextProgress.power || nextProgress.runtime
             ? (changedPowerMode ? newSample.timestamp : (missingTelemetrySince ?? newSample.timestamp))
             : nil
         publishSample(newSample, presentation: nextPresentation, watts: nextWatts, runtime: nextRuntime, banks: nextPowerBanks,
@@ -413,7 +415,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
 
     private func scheduleRuntimeRetry() {
         let retrySince = powerTransitionAt ?? missingTelemetrySince
-        guard (showsTelemetryProgress || showsRuntimeProgress),
+        guard (showsTelemetryProgress || showsPowerProgress || showsRuntimeProgress),
               let retrySince,
               let interval = RuntimeRetryPolicy.interval(
                 elapsed: sample.timestamp.timeIntervalSince(retrySince),
@@ -484,7 +486,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         sourceChangeTimer?.invalidate()
         sourceChangeTimer = nil
         hasSample = false
-        previousExternalState = nil
+        if !preserveTransition { previousExternalState = nil }
 #if !APP_STORE
         if automaticMonitoring {
             chargeLimits.powerChanged()
@@ -492,7 +494,10 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         }
 #endif
         usbPowerFreshness.reset()
-        presentationFilter.reset()
+        // The notification watchdog hides the old presentation while a new read
+        // is in flight. Retain its source identity so the next confirmed mode
+        // still gets a settling window even if the driver took over 250 ms.
+        if !preserveTransition { presentationFilter.reset() }
         runtimeSmoother.reset()
         estimator.reset()
         runtimeRetryTimer?.invalidate()
