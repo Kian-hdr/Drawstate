@@ -25,15 +25,15 @@ struct DrawstatePanel: View {
         VStack(alignment: .leading, spacing: 16) {
             header
             if showFlowDiagram {
-                PowerFlowView(sample: monitor.sample)
+                PowerFlowView(sample: monitor.presentationSample)
             }
 
             LazyVGrid(columns: [.init(.flexible()), .init(.flexible())], spacing: 10) {
                 if showMacDrawCard {
                     MetricCard(
                         title: "Mac draw",
-                        value: PowerFormatting.watts(monitor.sample.systemLoadWatts),
-                        subtitle: monitor.sample.systemLoadIsLastMeasured && monitor.sample.systemLoadWatts != nil
+                        value: PowerFormatting.watts(monitor.presentationSample.systemLoadWatts),
+                        subtitle: monitor.presentationSample.systemLoadIsLastMeasured && monitor.presentationSample.systemLoadWatts != nil
                             ? "Last measured" : nil,
                         icon: "desktopcomputer"
                     )
@@ -47,10 +47,10 @@ struct DrawstatePanel: View {
                     )
                 }
                 if showPowerPlugCard {
-                    MetricCard(title: "From power plug", value: PowerFormatting.watts(monitor.sample.adapterContributionWatts), icon: "arrow.right.circle")
+                    MetricCard(title: "From power plug", value: PowerFormatting.watts(monitor.presentationSample.adapterContributionWatts), icon: "arrow.right.circle")
                 }
                 if showBatteryFlowCard {
-                    MetricCard(title: batteryFlowTitle, value: PowerFormatting.watts(monitor.sample.batteryFlowWatts), icon: batteryFlowIcon)
+                    MetricCard(title: batteryFlowTitle, value: PowerFormatting.watts(monitor.presentationSample.batteryFlowWatts), icon: batteryFlowIcon)
                 }
                 if showRuntimeCard {
                     MetricCard(
@@ -59,7 +59,7 @@ struct DrawstatePanel: View {
                         subtitle: monitor.runtimeSource,
                         icon: "clock",
                         showsProgress: monitor.showsRuntimeProgress,
-                        valueSymbol: monitor.sample.state == .paused ? DrawstateMenuPowerStatus.paused.symbolName : nil
+                        valueSymbol: monitor.presentationSample.state == .paused ? DrawstateMenuPowerStatus.paused.symbolName : nil
                     )
                 }
                 if showBatteryCard {
@@ -68,8 +68,8 @@ struct DrawstatePanel: View {
             }
 
 #if !APP_STORE
-            if showUSBPowerCard && monitor.sample.usbPower.hasVisiblePorts {
-                USBPowerCard(snapshot: monitor.sample.usbPower)
+            if showUSBPowerCard && monitor.presentationSample.usbPower.hasVisiblePorts {
+                USBPowerCard(snapshot: monitor.presentationSample.usbPower)
             }
 #endif
 
@@ -92,7 +92,7 @@ struct DrawstatePanel: View {
             }
 
             if showElectricalDetails {
-                PowerDetailsCard(sample: monitor.sample)
+                PowerDetailsCard(sample: monitor.presentationSample)
             }
 
             HStack {
@@ -122,12 +122,12 @@ struct DrawstatePanel: View {
             VStack(alignment: .leading, spacing: 3) {
                 Text("Drawstate").font(.title2.bold())
                 HStack(spacing: 6) {
-                    Text(monitor.sample.state.rawValue).foregroundStyle(statusColor)
-                    if monitor.sample.electricalReadingState == .lastMeasured {
+                    Text(monitor.presentationSample.state.rawValue).foregroundStyle(statusColor)
+                    if monitor.presentationSample.electricalReadingState == .lastMeasured {
                         Text("Last measured")
                             .font(.caption)
                             .foregroundStyle(.secondary)
-                    } else if monitor.sample.electricalReadingState == .awaitingDriver {
+                    } else if monitor.presentationSample.electricalReadingState == .awaitingDriver {
                         Text("Updating")
                             .font(.caption)
                             .foregroundStyle(.secondary)
@@ -145,7 +145,7 @@ struct DrawstatePanel: View {
                 Text(showPowerDirectionSign
                     ? PowerFormatting.directionalWatts(
                         monitor.displayWatts,
-                        receiving: monitor.sample.externalConnected,
+                        receiving: monitor.presentationSample.externalConnected,
                         compact: false
                     )
                     : PowerFormatting.watts(monitor.displayWatts))
@@ -156,38 +156,38 @@ struct DrawstatePanel: View {
     }
 
     private var percentText: String {
-        PowerFormatting.percent(monitor.sample.batteryPercent)
+        PowerFormatting.percent(monitor.presentationSample.batteryPercent)
     }
 
     private var healthText: String? {
-        monitor.sample.healthPercent.map { String(format: "%.0f%% health", $0) }
+        monitor.presentationSample.healthPercent.map { String(format: "%.0f%% health", $0) }
     }
 
     private var showsWallDrawLowerBound: Bool {
-        monitor.sample.externalConnected && monitor.sample.wallInputWatts == nil &&
-            monitor.sample.adapterContributionWatts.map { $0 > 0 } == true &&
-            monitor.sample.electricalReadingState == .measured
+        monitor.presentationSample.externalConnected && monitor.presentationSample.wallInputWatts == nil &&
+            monitor.presentationSample.adapterContributionWatts.map { $0 > 0 } == true &&
+            monitor.presentationSample.electricalReadingState == .measured
     }
 
     private var wallDrawText: String {
-        if showsWallDrawLowerBound, let adapter = monitor.sample.adapterContributionWatts {
+        if showsWallDrawLowerBound, let adapter = monitor.presentationSample.adapterContributionWatts {
             let scale = adapter < 10 ? 10.0 : 1.0
             return "≥" + PowerFormatting.watts(floor(adapter * scale) / scale)
         }
-        return PowerFormatting.watts(monitor.sample.wallInputWatts)
+        return PowerFormatting.watts(monitor.presentationSample.wallInputWatts)
     }
 
     private var batteryFlowTitle: String {
-        guard let flow = monitor.sample.batteryFlowWatts else { return "Battery flow" }
+        guard let flow = monitor.presentationSample.batteryFlowWatts else { return "Battery flow" }
         return flow >= 0 ? "Into battery" : "From battery"
     }
 
     private var batteryFlowIcon: String {
-        (monitor.sample.batteryFlowWatts ?? 0) >= 0 ? "arrow.down.to.line" : "arrow.up.to.line"
+        (monitor.presentationSample.batteryFlowWatts ?? 0) >= 0 ? "arrow.down.to.line" : "arrow.up.to.line"
     }
 
     private var statusColor: Color {
-        switch monitor.sample.state {
+        switch monitor.presentationSample.state {
         case .charging: return .green
         case .battery: return .orange
         case .full: return .mint

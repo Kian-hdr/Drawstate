@@ -1,6 +1,5 @@
 import AppKit
 import Combine
-import Darwin
 import OSLog
 import SwiftUI
 import DrawstateCore
@@ -28,8 +27,6 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     private var popover: NSPopover?
     private var welcomeWindow: NSWindow?
     private var settingsWindow: NSWindow?
-    private var memoryReliefTask: Task<Void, Never>?
-    private var lastMemoryRelief = Date.distantPast
     private var cancellables = Set<AnyCancellable>()
     private var transientIdentity: String?
     private var transientStartedAt = Date()
@@ -88,7 +85,6 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func showSettings() {
-        cancelMemoryRelief()
         if let popover, popover.isShown { popover.performClose(nil) }
 
         let window: NSWindow
@@ -180,7 +176,6 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         if let popover, popover.isShown {
             popover.performClose(sender)
         } else {
-            cancelMemoryRelief()
             monitor.setDashboardVisible(true)
             let presentationScreen = sender.window?.screen ?? NSScreen.main
             popoverLayout.update(for: presentationScreen)
@@ -207,29 +202,6 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         // Release the native container as well as the observing SwiftUI hierarchy.
         closed.contentViewController = nil
         popover = nil
-        scheduleMemoryRelief()
-    }
-
-    private func cancelMemoryRelief() {
-        memoryReliefTask?.cancel()
-        memoryReliefTask = nil
-    }
-
-    private func scheduleMemoryRelief() {
-        guard memoryReliefTask == nil, Date().timeIntervalSince(lastMemoryRelief) >= 60 else { return }
-        memoryReliefTask = Task { [weak self] in
-            try? await Task.sleep(for: .seconds(2))
-            guard !Task.isCancelled, let self else { return }
-            self.memoryReliefTask = nil
-            guard self.popover == nil, self.settingsWindow == nil, self.welcomeWindow == nil else { return }
-            self.lastMemoryRelief = Date()
-            // Ask the system allocator for a small amount of unused memory only after
-            // an idle close. This never runs on the presentation/telemetry path.
-            let released = await Task.detached(priority: .utility) {
-                malloc_zone_pressure_relief(malloc_default_zone(), 8 * 1024 * 1024)
-            }.value
-            self.performanceLog.info("Released \(released, privacy: .public) bytes of unused allocator pages")
-        }
     }
 
     private func scheduleStatusItemUpdate() {
@@ -450,7 +422,6 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
     }
 
     func showWelcomeWindow() {
-        cancelMemoryRelief()
         if let welcomeWindow {
             NSApplication.shared.activate(ignoringOtherApps: true)
             welcomeWindow.makeKeyAndOrderFront(nil)
@@ -487,11 +458,9 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         guard let window = notification.object as? NSWindow else { return }
         if window === settingsWindow {
             settingsWindow = nil
-            scheduleMemoryRelief()
         } else if window === welcomeWindow {
             UserDefaults.standard.set(true, forKey: "hasCompletedWelcome")
             welcomeWindow = nil
-            scheduleMemoryRelief()
         }
     }
 }

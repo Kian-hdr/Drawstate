@@ -44,7 +44,7 @@ struct USBPowerCard: View {
         let watts: Double?
         let direction: Direction?
         var status: String? = nil
-        var details: String? = nil
+        var details = USBPowerCard.electricalDetails(voltage: nil, current: nil)
     }
 
     private var tiles: [Tile] {
@@ -55,12 +55,12 @@ struct USBPowerCard: View {
                 watts: input.watts,
                 direction: .input,
                 status: "Connected",
-                details: electricalDetails(voltage: input.voltage, current: input.current)
+                details: Self.electricalDetails(voltage: input.voltage, current: input.current)
             )
         }
         let outputs = snapshot.visibleOutputs.map { port in
             Tile(id: "output-\(port.id)", label: "USB-C \(port.id)", watts: port.watts, direction: .output,
-                 details: electricalDetails(voltage: port.voltage, current: port.current))
+                 details: Self.electricalDetails(voltage: port.voltage, current: port.current))
         }
         let unmeteredUSB = (0..<snapshot.connectedUSBWithoutPower).map { index in
             Tile(id: "usb-connected-\(index)", label: "USB-C", watts: nil, direction: nil, status: "Connected")
@@ -103,11 +103,12 @@ struct USBPowerCard: View {
                     Text(status).font(.caption2).foregroundStyle(.secondary)
                 }
             }
-            if let details = tile.details {
-                Text(details)
-                    .font(.caption2.monospacedDigit())
-                    .foregroundStyle(.secondary)
-            }
+            .lineLimit(1)
+            Text(tile.details)
+                .font(.caption2.monospacedDigit())
+                .foregroundStyle(.secondary)
+                .lineLimit(1)
+                .minimumScaleFactor(0.85)
         }
         .padding(8)
         .anchorPreference(key: USBPortCutouts.self, value: .bounds) { bounds in
@@ -127,10 +128,10 @@ struct USBPowerCard: View {
         return fill
     }
 
-    private func electricalDetails(voltage: Double?, current: Double?) -> String? {
-        let values = [voltage.map { String(format: "%.2f V", $0) }, current.map { String(format: "%.2f A", $0) }]
-            .compactMap { $0 }
-        return values.isEmpty ? nil : values.joined(separator: " · ")
+    nonisolated static func electricalDetails(voltage: Double?, current: Double?) -> String {
+        let voltageText = voltage.flatMap { $0.isFinite ? String(format: "%.2f V", $0) : nil } ?? "— V"
+        let currentText = current.flatMap { $0.isFinite ? String(format: "%.2f A", $0) : nil } ?? "— A"
+        return "\(voltageText) · \(currentText)"
     }
 }
 private struct USBPortCutouts: PreferenceKey {
