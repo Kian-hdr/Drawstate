@@ -68,6 +68,7 @@ final class RuntimeLoadingDots: NSView {
     func setLoading(_ loading: Bool, reduceMotion: Bool = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion) {
         if isHidden == loading { isHidden = !loading }
         guard loading, !reduceMotion else {
+            guard dots.first?.animation(forKey: "fade") != nil else { return }
             for dot in dots { dot.removeAnimation(forKey: "fade") }
             return
         }

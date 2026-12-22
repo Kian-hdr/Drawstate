@@ -4,15 +4,25 @@ import SwiftUI
 import DrawstateCore
 
 @MainActor
-final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate {
+final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDelegate, NSPopoverDelegate {
     private let monitor = PowerMonitor()
     private let popoverLayout = DrawstatePopoverLayout()
     private var statusItem: NSStatusItem?
     private var menuBarButton: NSButton?
     private var menuBatteryImageWidth: CGFloat?
     private let runtimeLoadingDots = RuntimeLoadingDots()
+    private enum StatusImage: Equatable {
+        case percentage(Int, DrawstateMenuPowerStatus, loading: Bool, dark: Bool)
+        case symbol(String, DrawstateMenuPowerStatus, loading: Bool, dark: Bool)
+        case pause
+        case hidden
+    }
+    private var statusImage: StatusImage?
     private var statusTitle: String?
+    private var statusRuntimeText: String?
     private var hasLoadingTextSpacer = false
+    private var statusUpdatePending = false
+    private var statusGeometryUpdatePending = false
     private let popover = NSPopover()
     private var popoverHost: NSHostingController<DrawstatePanel>?
     private var welcomeWindow: NSWindow?
@@ -39,10 +49,21 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
             .sink { [weak self] _ in self?.showWelcomeWindow() }
             .store(in: &cancellables)
         monitor.objectWillChange
-            .receive(on: RunLoop.main)
             .sink { [weak self] _ in
-                DispatchQueue.main.async { self?.updateStatusItem() }
+                self?.scheduleStatusItemUpdate()
             }
+            .store(in: &cancellables)
+        NotificationCenter.default.publisher(for: UserDefaults.didChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleStatusItemUpdate() }
+            .store(in: &cancellables)
+        NSApplication.shared.publisher(for: \.effectiveAppearance, options: [.new])
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleStatusItemUpdate() }
+            .store(in: &cancellables)
+        NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.accessibilityDisplayOptionsDidChangeNotification)
+            .receive(on: RunLoop.main)
+            .sink { [weak self] _ in self?.scheduleStatusItemUpdate() }
             .store(in: &cancellables)
 
         if !UserDefaults.standard.bool(forKey: "hasCompletedWelcome") ||
@@ -125,11 +146,16 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         button.postsBoundsChangedNotifications = true
         NotificationCenter.default.publisher(for: NSView.frameDidChangeNotification, object: button)
             .merge(with: NotificationCenter.default.publisher(for: NSView.boundsDidChangeNotification, object: button))
-            .receive(on: RunLoop.main)
-            .sink { [weak self] _ in self?.updateStatusItemGeometry() }
+            .sink { [weak self] _ in self?.scheduleStatusItemGeometryUpdate() }
             .store(in: &cancellables)
         popover.behavior = .transient
         popover.animates = true
+        popover.delegate = self
+        updateStatusItem()
+    }
+
+    private func preparePopoverHost() -> NSHostingController<DrawstatePanel> {
+        if let popoverHost { return popoverHost }
         let host = NSHostingController(
             rootView: DrawstatePanel(monitor: monitor, layout: popoverLayout) { [weak self] in
                 self?.showSettings()
@@ -139,23 +165,51 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         host.sizingOptions.insert(.preferredContentSize)
         popoverHost = host
         popover.contentViewController = host
-        updateStatusItem()
+        return host
     }
 
     @objc private func togglePopover(_ sender: NSButton) {
         if popover.isShown {
             popover.performClose(sender)
         } else {
+            monitor.setDashboardVisible(true)
             let presentationScreen = sender.window?.screen ?? NSScreen.main
             popoverLayout.update(for: presentationScreen)
-            if let host = popoverHost {
-                DrawstatePopoverSizing.prepare(popover, host: host, width: popoverLayout.width)
-            }
+            let host = preparePopoverHost()
+            DrawstatePopoverSizing.prepare(popover, host: host, width: popoverLayout.width)
             popover.show(relativeTo: DrawstatePopoverAnchor.rect(for: sender, batteryWidth: menuBatteryImageWidth), of: sender, preferredEdge: .minY)
             DispatchQueue.main.async { [weak self] in
                 guard let self else { return }
                 self.popover.contentViewController?.view.window?.makeFirstResponder(nil)
             }
+        }
+    }
+
+    func popoverDidClose(_ notification: Notification) {
+        guard !popover.isShown else { return }
+        monitor.setDashboardVisible(false)
+        // A closed dashboard must not maintain an observing SwiftUI hierarchy.
+        popover.contentViewController = nil
+        popoverHost = nil
+    }
+
+    private func scheduleStatusItemUpdate() {
+        guard !statusUpdatePending else { return }
+        statusUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.statusUpdatePending = false
+            self.updateStatusItem()
+        }
+    }
+
+    private func scheduleStatusItemGeometryUpdate() {
+        guard !statusGeometryUpdatePending else { return }
+        statusGeometryUpdatePending = true
+        DispatchQueue.main.async { [weak self] in
+            guard let self else { return }
+            self.statusGeometryUpdatePending = false
+            self.updateStatusItemGeometry()
         }
     }
 
@@ -200,43 +254,38 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
                     ? PowerFormatting.compactWatts(monitor.displayWatts)
                     : PowerFormatting.watts(monitor.displayWatts)))
         }
-        let showsLoading = showRuntime && monitor.isRuntimePending
+        let showsLoading = showRuntime && monitor.showsRuntimeProgress
         let runtimeText = showRuntime && !showsLoading
             ? runtimeMenuText(compact: compact, hideTemporary: hideTemporary) : nil
         let showsPause = powerStatus == .paused && runtimeText != nil
         if let runtimeText, !showsPause { parts.append(runtimeText) }
 
-        menuBatteryImageWidth = nil
+        let image: StatusImage
+        let dark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
         if showIcon || (parts.isEmpty && !showsLoading && !showsPause) {
             if shouldEmbed,
                let percentage = PowerFormatting.roundedPercent(monitor.sample.batteryPercent) {
-                button.image = DrawstateMenuIconFactory.batteryPercentageImage(percentage)
-                button.image?.isTemplate = false
+                image = .percentage(percentage, powerStatus, loading: showsLoading, dark: dark)
             } else {
-                let symbol = NSImage(
-                    systemSymbolName: fallbackSymbol,
-                    accessibilityDescription: "Drawstate battery"
-                )
-                button.image = symbol?.withSymbolConfiguration(
-                    NSImage.SymbolConfiguration(pointSize: 13, weight: .medium)
-                )
-                button.image?.isTemplate = true
-            }
-            if let battery = button.image {
-                menuBatteryImageWidth = battery.size.width
-                let powerImage = DrawstateMenuIconFactory.addingPowerStatus(powerStatus, to: battery)
-                button.image = showsLoading ? RuntimeLoadingDots.reservingSpace(beside: powerImage) : powerImage
+                image = .symbol(fallbackSymbol, powerStatus, loading: showsLoading, dark: dark)
             }
         } else if showsPause {
-            button.image = DrawstateMenuIconFactory.powerStatusSymbol(.paused)
-            button.image?.isTemplate = true
+            image = .pause
         } else {
-            button.image = nil
+            image = .hidden
+        }
+
+        let imageChanged = statusImage != image
+        if imageChanged {
+            statusImage = image
+            updateStatusImage(image, on: button)
         }
         let title = parts.joined(separator: " ")
         let needsLoadingTextSpacer = showsLoading && menuBatteryImageWidth == nil
-        if statusTitle != title || hasLoadingTextSpacer != needsLoadingTextSpacer {
+        let titleChanged = statusTitle != title || statusRuntimeText != runtimeText || hasLoadingTextSpacer != needsLoadingTextSpacer
+        if titleChanged {
             statusTitle = title
+            statusRuntimeText = runtimeText
             hasLoadingTextSpacer = needsLoadingTextSpacer
             button.title = title
             if needsLoadingTextSpacer {
@@ -251,15 +300,54 @@ final class DrawstateAppDelegate: NSObject, NSApplicationDelegate, NSWindowDeleg
         let imagePosition: NSControl.ImagePosition = button.image == nil
             ? .noImage
             : (title.isEmpty ? .imageOnly : .imageLeading)
-        if button.imagePosition != imagePosition { button.imagePosition = imagePosition }
+        let positionChanged = button.imagePosition != imagePosition
+        if positionChanged { button.imagePosition = imagePosition }
         var accessibleParts = ["Drawstate", powerStatus.description]
         if shouldEmbed { accessibleParts.append(PowerFormatting.percent(monitor.sample.batteryPercent)) }
         accessibleParts.append(contentsOf: parts)
         if showsLoading { accessibleParts.append("Estimating battery runtime") }
-        button.toolTip = accessibleParts.joined(separator: ", ")
-        button.setAccessibilityLabel(button.toolTip)
+        let accessibilityLabel = accessibleParts.joined(separator: ", ")
+        if button.toolTip != accessibilityLabel {
+            button.toolTip = accessibilityLabel
+            button.setAccessibilityLabel(accessibilityLabel)
+        }
         // Status-item width is laid out by macOS after its image/title changes.
-        DispatchQueue.main.async { [weak self] in self?.updateStatusItemGeometry() }
+        if imageChanged || titleChanged || positionChanged {
+            scheduleStatusItemGeometryUpdate()
+        }
+    }
+
+    private func updateStatusImage(_ image: StatusImage, on button: NSButton) {
+        menuBatteryImageWidth = nil
+        let battery: NSImage?
+        let status: DrawstateMenuPowerStatus
+        let loading: Bool
+        switch image {
+        case let .percentage(percent, powerStatus, showsLoading, _):
+            battery = DrawstateMenuIconFactory.batteryPercentageImage(percent)
+            status = powerStatus
+            loading = showsLoading
+        case let .symbol(name, powerStatus, showsLoading, _):
+            battery = NSImage(systemSymbolName: name, accessibilityDescription: "Drawstate battery")?
+                .withSymbolConfiguration(.init(pointSize: 13, weight: .medium))
+            battery?.isTemplate = true
+            status = powerStatus
+            loading = showsLoading
+        case .pause:
+            button.image = DrawstateMenuIconFactory.powerStatusSymbol(.paused)
+            button.image?.isTemplate = true
+            return
+        case .hidden:
+            button.image = nil
+            return
+        }
+        guard let battery else {
+            button.image = nil
+            return
+        }
+        menuBatteryImageWidth = battery.size.width
+        let powerImage = DrawstateMenuIconFactory.addingPowerStatus(status, to: battery)
+        button.image = loading ? RuntimeLoadingDots.reservingSpace(beside: powerImage) : powerImage
     }
 
     private var fallbackSymbol: String {

@@ -5,6 +5,8 @@ All notable changes will be documented here.
 ## 1.1.2 - 2026-12-21
 
 - Present battery voltage, current, adapter rating, and cycle count in a compact Power Details card.
+- Validate power measurements and estimates during source transitions, using credible readings immediately when available.
+- Move telemetry polling off the UI thread, coalesce refreshes, avoid redundant menu-bar redraws, and release the dashboard when closed.
 - Simplify Quit with a power symbol and add hover feedback to both footer controls.
 - Add signed updates through Sparkle to Drawstate Direct, with automatic discovery and user-confirmed installation.
 

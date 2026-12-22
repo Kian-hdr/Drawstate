@@ -3,7 +3,11 @@ import CoreText
 
 @MainActor
 enum DrawstateMenuIconFactory {
-    private static var cache: [String: NSImage] = [:]
+    private static let cache: NSCache<NSString, NSImage> = {
+        let cache = NSCache<NSString, NSImage>()
+        cache.countLimit = 8
+        return cache
+    }()
 
     static func powerStatusSymbol(_ status: DrawstateMenuPowerStatus) -> NSImage? {
         guard let symbolName = status.symbolName else { return nil }
@@ -55,12 +59,12 @@ enum DrawstateMenuIconFactory {
 
     static func batteryPercentageImage(_ percentage: Int) -> NSImage {
         let isDark = NSApp.effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        let cacheKey = "\(percentage)-\(isDark ? "dark" : "light")"
-        if let cached = cache[cacheKey] { return cached }
+        let clampedPercentage = min(100, max(0, percentage))
+        let cacheKey = "\(clampedPercentage)-\(isDark ? "dark" : "light")" as NSString
+        if let cached = cache.object(forKey: cacheKey) { return cached }
 
         let foregroundColor: NSColor = isDark ? .white : .black
         let backgroundColor: NSColor = isDark ? .black : .white
-        let clampedPercentage = min(100, max(0, percentage))
         let fillColor: NSColor = clampedPercentage <= 20 ? .systemRed : foregroundColor
         let filledDigitColor: NSColor = clampedPercentage <= 20 ? .white : backgroundColor
         let size = NSSize(width: 30, height: 16)
@@ -140,7 +144,7 @@ enum DrawstateMenuIconFactory {
         }
         image.isTemplate = false
         image.accessibilityDescription = "Battery \(percentage) percent"
-        cache[cacheKey] = image
+        cache.setObject(image, forKey: cacheKey)
         return image
     }
 }

@@ -12,6 +12,7 @@ final class DrawstatePopoverLayout: ObservableObject {
             visibleWidth: Double(visibleFrame.width),
             visibleHeight: Double(visibleFrame.height)
         )
-        width = CGFloat(dimensions.width)
+        let newWidth = CGFloat(dimensions.width)
+        if width != newWidth { width = newWidth }
     }
 }
