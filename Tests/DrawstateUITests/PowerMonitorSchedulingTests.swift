@@ -13,6 +13,8 @@ final class PowerMonitorSchedulingTests: XCTestCase {
 
         monitor.refresh()
         try await waitUntil { reader.calls == 1 }
+        XCTAssertTrue(monitor.showsPowerProgress)
+        XCTAssertTrue(monitor.showsRuntimeProgress)
         // The main actor remains responsive while the worker is deliberately blocked.
         for _ in 0..<50 { monitor.refresh() }
         XCTAssertEqual(reader.calls, 1)
@@ -21,6 +23,8 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         reader.release()
         try await waitUntil { monitor.sample.batteryPercent == 52 }
         XCTAssertEqual(reader.calls, 2)
+        XCTAssertFalse(monitor.showsPowerProgress)
+        XCTAssertFalse(monitor.showsRuntimeProgress)
     }
 
     @MainActor
@@ -55,6 +59,8 @@ final class PowerMonitorSchedulingTests: XCTestCase {
         try await waitUntil { monitor.sample.state == .unavailable }
         XCTAssertNil(monitor.displayWatts)
         XCTAssertNil(monitor.runtime)
+        XCTAssertTrue(monitor.showsPowerProgress)
+        XCTAssertTrue(monitor.showsRuntimeProgress)
         reader.release()
         try await waitUntil { reader.calls == 3 }
         reader.release()
@@ -71,15 +77,82 @@ final class PowerMonitorSchedulingTests: XCTestCase {
 
         monitor.refresh()
         try await waitUntil { monitor.displayWatts == 10 }
-        XCTAssertEqual(notifications, 1)
+        XCTAssertEqual(notifications, 2, "One update for initial progress, one for the available reading")
         let firstTimestamp = monitor.sample.timestamp
         monitor.refresh()
         try await waitUntil { monitor.sample.timestamp > firstTimestamp }
-        XCTAssertEqual(notifications, 1, "Acquisition timestamps alone must not redraw the app")
+        XCTAssertEqual(notifications, 2, "Acquisition and hardware timestamps alone must not redraw the app")
         monitor.refresh()
         try await waitUntil { monitor.displayWatts == nil }
         XCTAssertNil(monitor.runtime)
-        XCTAssertEqual(notifications, 2)
+        XCTAssertEqual(notifications, 3)
+        XCTAssertFalse(monitor.showsTelemetryProgress, "An unsupported reading must not pretend to be loading")
+        XCTAssertFalse(monitor.showsPowerProgress)
+        XCTAssertFalse(monitor.showsRuntimeProgress)
+    }
+
+    @MainActor
+    func testPendingChargingDriverKeepsLoaderAndAutomaticallyRefreshesWhenReady() async throws {
+        let reader = ControlledSampleReader(testSample())
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.displayWatts == 10 }
+
+        var pending = PowerSample()
+        pending.state = .charging
+        pending.externalConnected = true
+        pending.isCharging = true
+        pending.batteryPercent = 93
+        pending.adapterRatedWatts = 100
+        pending.systemLoadWatts = 11 // Last measured Mac load, not adapter input.
+        pending.voltageVolts = 12.9
+        pending.electricalReadingState = .awaitingDriver
+        reader.set(pending)
+        monitor.powerSourceChanged()
+        try await waitUntil { monitor.sample.state == .charging }
+        XCTAssertNil(monitor.displayWatts, "Last measured Mac load cannot stand in for new adapter watts")
+        XCTAssertNil(monitor.runtime)
+        XCTAssertTrue(monitor.showsTelemetryProgress)
+        XCTAssertTrue(monitor.showsPowerProgress)
+        XCTAssertTrue(monitor.showsRuntimeProgress)
+
+        // Reproduce the old 4-second cutoff without exaggerating hardware freshness.
+        try await Task.sleep(for: .milliseconds(4200))
+        XCTAssertTrue(monitor.showsTelemetryProgress)
+        XCTAssertTrue(monitor.showsPowerProgress)
+        XCTAssertTrue(monitor.showsRuntimeProgress)
+
+        var measured = pending
+        measured.electricalReadingState = .measured
+        measured.wallInputWatts = 41
+        measured.adapterContributionWatts = 40
+        measured.batteryFlowWatts = 29
+        measured.currentAmps = 2.233
+        measured.systemTimeToFullMinutes = 33
+        reader.set(measured)
+        // No manual refresh; the transition retry should publish new credible values.
+        try await waitUntil { monitor.displayWatts == 41 && monitor.runtime != nil }
+        XCTAssertEqual(monitor.primaryRuntimeValue, "33m")
+        XCTAssertFalse(monitor.showsTelemetryProgress)
+        XCTAssertFalse(monitor.showsPowerProgress)
+        XCTAssertFalse(monitor.showsRuntimeProgress)
+    }
+
+    @MainActor
+    func testConnectedSystemLoadIsNotAnAdapterMeasurement() async throws {
+        var sample = PowerSample()
+        sample.state = .external
+        sample.externalConnected = true
+        sample.systemLoadWatts = 11
+        sample.adapterRatedWatts = 100
+        sample.electricalReadingState = .unavailable
+        let reader = ControlledSampleReader(sample)
+        let monitor = PowerMonitor(readSample: { reader.read() }, startMonitoring: false)
+        monitor.refresh()
+        try await waitUntil { monitor.sample.state == .external }
+        XCTAssertEqual(monitor.sample.systemLoadWatts, 11)
+        XCTAssertNil(monitor.displayWatts)
+        XCTAssertFalse(monitor.showsPowerProgress)
     }
 
     @MainActor
@@ -93,6 +166,7 @@ final class PowerMonitorSchedulingTests: XCTestCase {
 private func testSample(percent: Double = 50) -> PowerSample {
     var sample = PowerSample()
     sample.state = .battery
+    sample.electricalReadingState = .measured
     sample.batteryPercent = percent
     sample.batteryFlowWatts = -10
     sample.systemLoadWatts = 10
@@ -133,12 +207,31 @@ private final class SequenceSampleReader: @unchecked Sendable {
             return calls
         }
         var sample = testSample()
+        sample.batteryReadingTimestamp = Date()
         if call >= 3 {
             sample.batteryFlowWatts = nil
             sample.systemLoadWatts = nil
             sample.currentAmps = nil
             sample.systemTimeToEmptyMinutes = nil
+            sample.electricalReadingState = .unavailable
         }
         return sample
+    }
+}
+
+private final class ControlledSampleReader: @unchecked Sendable {
+    private let lock = NSLock()
+    private var current: PowerSample
+
+    init(_ sample: PowerSample) { current = sample }
+
+    func set(_ sample: PowerSample) { lock.withLock { current = sample } }
+
+    func read() -> PowerSample {
+        lock.withLock {
+            var next = current
+            next.timestamp = Date()
+            return next
+        }
     }
 }

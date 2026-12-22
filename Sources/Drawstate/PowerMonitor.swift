@@ -2,7 +2,24 @@ import AppKit
 import Combine
 import Foundation
 import IOKit.ps
+import OSLog
 import DrawstateCore
+
+private struct TelemetryProgress: Equatable {
+    var telemetry = false
+    var power = false
+    var runtime = false
+
+    static let awaitingSample = Self(telemetry: true, power: true, runtime: true)
+}
+
+private struct SourceTransitionTiming {
+    let startedAt: Date
+    let previousExternalState: Bool?
+    var modeRecorded = false
+    var powerRecorded = false
+    var runtimeRecorded = false
+}
 
 @MainActor
 final class PowerMonitor: @preconcurrency ObservableObject {
@@ -13,6 +30,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     private(set) var runtime: RuntimeEstimate?
     private(set) var batterySettings = SystemBatterySettingsSnapshot()
     private(set) var powerBanks: [PowerBankSample] = []
+    private var progress = TelemetryProgress()
 
     private let automaticMonitoring: Bool
     private let readSample: @Sendable () -> PowerSample
@@ -39,16 +57,20 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     private var runtimeRetryTimer: Timer?
     private var sourceChangeTimer: Timer?
     private var powerTransitionAt: Date?
+    private var transitionTiming: SourceTransitionTiming?
+    private var missingTelemetrySince: Date?
     private var previousExternalState: Bool?
     private var missingRuntimeSince: Date?
     private var previousPowerBankID: String?
     private var powerSourceRunLoopSource: CFRunLoopSource?
+    private var powerInfoRunLoopSource: CFRunLoopSource?
     private var powerStateObserver: NSObjectProtocol?
     private var wakeObserver: NSObjectProtocol?
     private var batterySettingsRefreshInFlight = false
     private var batterySettingsRefreshRequested = false
     private var lastBatterySettingsRead: Date?
     private var dashboardVisible = false
+    private let performanceLog = Logger(subsystem: Bundle.main.bundleIdentifier ?? "Drawstate", category: "Performance")
 #if !APP_STORE
     let chargeLimits = ChargeLimitSettings()
     private var chargeLimitRevision = 0
@@ -123,6 +145,10 @@ final class PowerMonitor: @preconcurrency ObservableObject {
             CFRunLoopRemoveSource(CFRunLoopGetMain(), powerSourceRunLoopSource, .commonModes)
             CFRunLoopSourceInvalidate(powerSourceRunLoopSource)
         }
+        if let powerInfoRunLoopSource {
+            CFRunLoopRemoveSource(CFRunLoopGetMain(), powerInfoRunLoopSource, .commonModes)
+            CFRunLoopSourceInvalidate(powerInfoRunLoopSource)
+        }
         if let powerStateObserver { NotificationCenter.default.removeObserver(powerStateObserver) }
         if let wakeObserver { NSWorkspace.shared.notificationCenter.removeObserver(wakeObserver) }
     }
@@ -172,18 +198,25 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         runtime?.source.rawValue
     }
 
-    var isRuntimePending: Bool {
-        runtime == nil && (sample.state == .battery || sample.state == .charging)
-    }
+    var showsRuntimeProgress: Bool { progress.runtime }
+    var showsPowerProgress: Bool { progress.power }
+    var showsTelemetryProgress: Bool { progress.telemetry }
 
-    var showsRuntimeProgress: Bool {
-        showsRuntimeProgress(for: sample, runtime: runtime)
-    }
-
-    private func showsRuntimeProgress(for sample: PowerSample, runtime: RuntimeEstimate?) -> Bool {
-        guard runtime == nil, sample.state == .battery || sample.state == .charging,
-              let missingRuntimeSince else { return false }
-        return PowerFormatting.temporaryStatusIsVisible(since: missingRuntimeSince, now: sample.timestamp)
+    private func readingProgress(for sample: PowerSample, watts: Double?, runtime: RuntimeEstimate?) -> TelemetryProgress {
+        // The reader distinguishes an independently unavailable field from a real
+        // driver transition. Stay in progress during the latter until usable data
+        // arrives, even if that takes longer than the initial fast retry burst.
+        let awaitingDriver = sample.electricalReadingState == .awaitingDriver
+        let runtimeExpected = sample.state == .battery || sample.state == .charging
+        let recoveringRuntime = sample.electricalReadingState == .measured &&
+            powerTransitionAt.map {
+                RuntimeRetryPolicy.interval(elapsed: sample.timestamp.timeIntervalSince($0), isPowerTransition: true) != nil
+            } == true
+        return TelemetryProgress(
+            telemetry: awaitingDriver,
+            power: awaitingDriver && watts == nil,
+            runtime: runtimeExpected && runtime == nil && (awaitingDriver || recoveringRuntime)
+        )
     }
 
     var primaryPowerBank: PowerBankSample? {
@@ -200,7 +233,7 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     func refreshIfNeeded() {
         let now = Date()
         expireStaleData(now: now)
-        if !hasSample || now.timeIntervalSince(sample.timestamp) >= 0.75 {
+        if !hasSample || showsTelemetryProgress || showsRuntimeProgress || now.timeIntervalSince(sample.timestamp) >= 0.75 {
             requestSample()
         }
         if automaticMonitoring {
@@ -227,6 +260,10 @@ final class PowerMonitor: @preconcurrency ObservableObject {
             return
         }
         sampleReadInFlight = true
+        if !hasSample, progress != .awaitingSample {
+            objectWillChange.send()
+            progress = .awaitingSample
+        }
         let generation = sampleGeneration
         telemetryQueue.async { [weak self, readSample] in
             let result = autoreleasepool { readSample() }
@@ -249,12 +286,19 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     func powerSourceChanged() {
         // A notification may arrive after a read started. Don't publish its potentially
         // contradictory result, and coalesce any additional notifications into one follow-up.
+        let began = Date()
+        powerTransitionAt = began
+        transitionTiming = SourceTransitionTiming(startedAt: began, previousExternalState: previousExternalState)
+        performanceLog.notice("Power source change notification received")
         sampleGeneration += 1
         if hasSample, sourceChangeTimer == nil {
             // Normally a replacement read arrives within milliseconds. If the hardware
             // stalls after a notification, quickly stop showing the previous source mode.
             let timer = Timer(timeInterval: 0.25, repeats: false) { [weak self] _ in
-                MainActor.assumeIsolated { self?.invalidateSample() }
+                MainActor.assumeIsolated {
+                    guard let self else { return }
+                    self.invalidateSample(preserveTransition: true)
+                }
             }
             sourceChangeTimer = timer
             RunLoop.main.add(timer, forMode: .common)
@@ -266,13 +310,19 @@ final class PowerMonitor: @preconcurrency ObservableObject {
     private func apply(_ rawSample: PowerSample) {
         sourceChangeTimer?.invalidate()
         sourceChangeTimer = nil
-        let previousProgress = showsRuntimeProgress
         var newSample = rawSample
         newSample.usbPower = usbPowerFreshness.update(newSample.usbPower, now: newSample.timestamp)
         let needsChargeScan = previousExternalState != newSample.externalConnected
         let changedPowerMode = previousExternalState != nil && needsChargeScan
         if changedPowerMode {
-            powerTransitionAt = newSample.timestamp
+            let awaitingSameChange = transitionTiming.map {
+                !$0.modeRecorded && $0.previousExternalState == previousExternalState
+            } ?? false
+            if !awaitingSameChange {
+                transitionTiming = SourceTransitionTiming(startedAt: newSample.timestamp, previousExternalState: previousExternalState)
+                performanceLog.notice("Power source change detected by periodic read")
+                powerTransitionAt = newSample.timestamp
+            }
             runtimeRetryTimer?.invalidate()
             runtimeRetryTimer = nil
             wattSmoother.reset()
@@ -285,9 +335,14 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         previousExternalState = newSample.externalConnected
         hasSample = true
 
+        // System load is not adapter input. On battery it can be used as the
+        // fallback only when the reader accepts a current-mode electrical sample.
+        let hasAcceptedMeasurement = newSample.electricalReadingState == .measured ||
+            newSample.electricalReadingState == .lastMeasured
+        let availableLoad = hasAcceptedMeasurement ? newSample.systemLoadWatts : nil
         let menuPower: Double? = newSample.externalConnected
-            ? (newSample.wallInputWatts ?? newSample.adapterContributionWatts ?? newSample.systemLoadWatts)
-            : newSample.batteryFlowWatts.map(abs) ?? newSample.systemLoadWatts
+            ? (newSample.wallInputWatts ?? newSample.adapterContributionWatts)
+            : newSample.batteryFlowWatts.map(abs) ?? availableLoad
         let useSmoothing = UserDefaults.standard.object(forKey: "smoothReadings") as? Bool ?? true
         let nextWatts: Double?
         if let menuPower, menuPower.isFinite {
@@ -303,8 +358,13 @@ final class PowerMonitor: @preconcurrency ObservableObject {
 
         let nextRuntime = estimateRuntime(for: newSample, smoothing: useSmoothing)
         let nextPowerBanks = powerBanksWithTarget(powerBanks, macSample: newSample, macRuntime: nextRuntime)
+        let nextProgress = readingProgress(for: newSample, watts: nextWatts, runtime: nextRuntime)
+        missingTelemetrySince = nextProgress.telemetry || nextProgress.runtime
+            ? (changedPowerMode ? newSample.timestamp : (missingTelemetrySince ?? newSample.timestamp))
+            : nil
         publishSample(newSample, watts: nextWatts, runtime: nextRuntime, banks: nextPowerBanks,
-                      previousProgress: previousProgress)
+                      nextProgress: nextProgress)
+        recordTransitionReading(sample: newSample, watts: nextWatts, runtime: nextRuntime)
 #if !APP_STORE
         if automaticMonitoring, needsChargeScan { chargeLimits.scanIfNeeded(onPower: newSample.externalConnected) }
 #endif
@@ -316,34 +376,53 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         scheduleRuntimeRetry()
     }
 
+    private func recordTransitionReading(sample: PowerSample, watts: Double?, runtime: RuntimeEstimate?) {
+        guard var timing = transitionTiming, sample.state != .unavailable,
+              timing.previousExternalState != sample.externalConnected else { return }
+        let elapsed = max(0, Int(Date().timeIntervalSince(timing.startedAt) * 1000))
+        if !timing.modeRecorded {
+            timing.modeRecorded = true
+            performanceLog.notice("New power source observed after \(elapsed, privacy: .public) ms")
+        }
+        if watts != nil, !timing.powerRecorded, sample.electricalReadingState != .lastMeasured {
+            timing.powerRecorded = true
+            performanceLog.notice("First valid power reading after source change: \(elapsed, privacy: .public) ms")
+        }
+        if runtime != nil, !timing.runtimeRecorded {
+            timing.runtimeRecorded = true
+            performanceLog.notice("First valid runtime estimate after source change: \(elapsed, privacy: .public) ms")
+        }
+        transitionTiming = timing.powerRecorded && (timing.runtimeRecorded || sample.state == .full) ? nil : timing
+    }
+
     private func publishSample(
         _ nextSample: PowerSample, watts: Double?, runtime: RuntimeEstimate?,
-        banks: [PowerBankSample], previousProgress: Bool
+        banks: [PowerBankSample], nextProgress: TelemetryProgress
     ) {
         // Time is useful to freshness and estimation, but a new timestamp alone cannot
         // change the visible power card. Send at most one notification for the whole reading.
         var comparable = nextSample
         comparable.timestamp = sample.timestamp
+        comparable.batteryReadingTimestamp = sample.batteryReadingTimestamp
         if comparable != sample || displayWatts != watts || self.runtime != runtime ||
-            !equivalentPowerBanks(powerBanks, banks) ||
-            previousProgress != showsRuntimeProgress(for: nextSample, runtime: runtime) {
+            !equivalentPowerBanks(powerBanks, banks) || progress != nextProgress {
             objectWillChange.send()
         }
         sample = nextSample
         displayWatts = watts
         self.runtime = runtime
         powerBanks = banks
+        progress = nextProgress
     }
 
     private func scheduleRuntimeRetry() {
-        let retrySince = powerTransitionAt ?? missingRuntimeSince
-        guard (runtime == nil || missingRuntimeSince != nil || displayWatts == nil),
+        let retrySince = powerTransitionAt ?? missingTelemetrySince
+        guard (showsTelemetryProgress || showsRuntimeProgress),
               let retrySince,
               let interval = RuntimeRetryPolicy.interval(
                 elapsed: sample.timestamp.timeIntervalSince(retrySince),
-                isPowerTransition: powerTransitionAt != nil
-              ),
-              sample.state != .full
+                isPowerTransition: powerTransitionAt != nil || showsTelemetryProgress
+              )
         else {
             runtimeRetryTimer?.invalidate()
             runtimeRetryTimer = nil
@@ -405,10 +484,9 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         }
     }
 
-    private func invalidateSample(clearPowerBanks: Bool = false) {
+    private func invalidateSample(clearPowerBanks: Bool = false, preserveTransition: Bool = false) {
         sourceChangeTimer?.invalidate()
         sourceChangeTimer = nil
-        let previousProgress = showsRuntimeProgress
         hasSample = false
         previousExternalState = nil
 #if !APP_STORE
@@ -424,11 +502,12 @@ final class PowerMonitor: @preconcurrency ObservableObject {
         runtimeRetryTimer?.invalidate()
         runtimeRetryTimer = nil
         missingRuntimeSince = nil
-        powerTransitionAt = nil
+        missingTelemetrySince = nil
+        if !preserveTransition { powerTransitionAt = nil }
         let unavailable = PowerSample()
         publishSample(unavailable, watts: nil, runtime: nil,
                       banks: clearPowerBanks ? [] : powerBanksWithTarget(powerBanks, macSample: unavailable, macRuntime: nil),
-                      previousProgress: previousProgress)
+                      nextProgress: .awaitingSample)
     }
 
     private func refreshBatterySettingsIfNeeded(minimumAge: TimeInterval) {
@@ -591,15 +670,29 @@ final class PowerMonitor: @preconcurrency ObservableObject {
 
     private func installPowerSourceNotifications() {
         let context = Unmanaged.passUnretained(self).toOpaque()
-        guard let unmanagedSource = IOPSNotificationCreateRunLoopSource({ context in
+        // IOPSNotificationCreateRunLoopSource also fires when time or percentage changes.
+        // Only a real source change may invalidate an in-flight power measurement.
+        if let unmanagedSource = IOPSCreateLimitedPowerNotification({ context in
             guard let context else { return }
             let monitor = Unmanaged<PowerMonitor>.fromOpaque(context).takeUnretainedValue()
             MainActor.assumeIsolated { monitor.powerSourceChanged() }
-        }, context) else { return }
-
-        let source = unmanagedSource.takeRetainedValue()
-        powerSourceRunLoopSource = source
-        CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }, context) {
+            let source = unmanagedSource.takeRetainedValue()
+            powerSourceRunLoopSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
+        if let unmanagedSource = IOPSNotificationCreateRunLoopSource({ context in
+            guard let context else { return }
+            let monitor = Unmanaged<PowerMonitor>.fromOpaque(context).takeUnretainedValue()
+            MainActor.assumeIsolated {
+                monitor.refresh()
+                monitor.refreshPowerBanksIfNeeded(minimumAge: 1)
+            }
+        }, context) {
+            let source = unmanagedSource.takeRetainedValue()
+            powerInfoRunLoopSource = source
+            CFRunLoopAddSource(CFRunLoopGetMain(), source, .commonModes)
+        }
     }
 }
 
